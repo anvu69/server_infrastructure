@@ -1,0 +1,36 @@
+---
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  meilisearch:
+    image: getmeili/meilisearch:${MEILISEARCH_TAG:?}
+    container_name: meilisearch
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MAX_INDEXING_MEMORY: ${MEILI_MAX_INDEXING_MEMORY:?}
+      MEILI_MAX_INDEXING_THREADS: ${MEILI_MAX_INDEXING_THREADS:?}
+      MEILI_HTTP_ADDR: 0.0.0.0:7700
+    volumes:
+      - ${MEILISEARCH_DATA_DIR:?}:/meili_data
+    mem_limit: ${MEILISEARCH_MEM_LIMIT:?}
+    networks:
+      - tunnel
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  tunnel:
+    external: true
+    name: ${MEILISEARCH_NETWORK:?}

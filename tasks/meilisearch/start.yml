@@ -1,0 +1,48 @@
+---
+- name: Require a Meilisearch master key
+  ansible.builtin.fail:
+    msg: Set meilisearch_master_key to a non-placeholder value of at least 32 characters via vault_meilisearch_master_key.
+  vars:
+    meilisearch_master_key_normalized: "{{ meilisearch_master_key | default('', true) | string | trim }}"
+  when: >-
+    (meilisearch_master_key_normalized | length) < 32
+    or meilisearch_master_key_normalized is match('^<.*>$')
+
+- name: Create the Meilisearch data directory
+  ansible.builtin.file:
+    path: "{{ meilisearch_data_dir | default('/data/meilisearch') }}"
+    state: directory
+    mode: "0750"
+
+- name: Create the Meilisearch deployment directory
+  ansible.builtin.file:
+    path: "{{ meilisearch_compose_dir | default('/docker/meilisearch') }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the Meilisearch Compose file
+  ansible.builtin.copy:
+    src: ./docker/meilisearch/docker-compose.yml
+    dest: "{{ meilisearch_compose_dir | default('/docker/meilisearch') }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Render the Meilisearch environment
+  ansible.builtin.template:
+    src: templates/meilisearch/env.j2
+    dest: "{{ meilisearch_compose_dir | default('/docker/meilisearch') }}/.env"
+    mode: "0600"
+  no_log: true
+
+- name: Deploy the Meilisearch Compose project
+  no_log: true
+  block:
+    - name: Pull the pinned Meilisearch image
+      ansible.builtin.command:
+        cmd: docker compose -p meilisearch pull
+        chdir: "{{ meilisearch_compose_dir | default('/docker/meilisearch') }}"
+      changed_when: false
+
+    - name: Start Meilisearch
+      ansible.builtin.command:
+        cmd: docker compose -p meilisearch up -d --no-build
+        chdir: "{{ meilisearch_compose_dir | default('/docker/meilisearch') }}"

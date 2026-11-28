@@ -87,6 +87,7 @@ guard in a public clone.
 - Mongodb (optional)
 - Dockovpn (optional)
 - [Beszel agent](docker/beszel-agent/README.md) (optional)
+- [Meilisearch](docker/meilisearch/README.md) (optional)
 
 ### Install galaxy packages
 
