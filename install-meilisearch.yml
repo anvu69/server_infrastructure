@@ -1,0 +1,13 @@
+---
+- name: Deploy Meilisearch
+  hosts: all
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - import_tasks: tasks/common/only-on-service-hosts.yml
+      vars:
+        service: meilisearch
+
+  tasks:
+    - import_tasks: tasks/meilisearch/start.yml
