@@ -2,6 +2,15 @@
 set -eu
 
 case "$(hostname)" in
+{% set nodes = patroni_nodes | default(patroni_topology_defaults.nodes) %}
+{% if nodes != patroni_topology_defaults.nodes %}
+{% set stanzas = {0: patroni_pgbackrest_stanza_coord | default('coord'), 1: patroni_pgbackrest_stanza_worker1 | default('worker1'), 2: patroni_pgbackrest_stanza_worker2 | default('worker2')} %}
+{% for node in nodes if (node.group | int) in stanzas %}
+  {{ node.name | quote }})
+    stanza="{{ stanzas[node.group | int] }}"
+    ;;
+{% endfor %}
+{% else %}
   coord*)
     stanza="{{ patroni_pgbackrest_stanza_coord | default('coord') }}"
     ;;
@@ -11,6 +20,7 @@ case "$(hostname)" in
   work2-*)
     stanza="{{ patroni_pgbackrest_stanza_worker2 | default('worker2') }}"
     ;;
+{% endif %}
   *)
     echo "Cannot map hostname $(hostname) to a pgBackRest stanza" >&2
     exit 1

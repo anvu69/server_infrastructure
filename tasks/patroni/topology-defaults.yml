@@ -1,0 +1,11 @@
+---
+etcd_members: [etcd1, etcd2, etcd3]
+etcd_hosts: ['etcd1:2379', 'etcd2:2379', 'etcd3:2379']
+nodes:
+  - { name: coord1, group: 0, kind: coord }
+  - { name: coord2, group: 0, kind: coord }
+  - { name: coord3, group: 0, kind: coord }
+  - { name: work1-1, group: 1, kind: worker }
+  - { name: work1-2, group: 1, kind: worker }
+  - { name: work2-1, group: 2, kind: worker }
+  - { name: work2-2, group: 2, kind: worker }

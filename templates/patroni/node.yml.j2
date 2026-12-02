@@ -1,0 +1,31 @@
+{# Preserve the legacy node file's missing final newline when options are unset. -#}
+{% set address = (patroni_advertise | default({})).get(patroni_node.name, patroni_node.name) -%}
+{% set tags = (patroni_node_tags | default({})).get(patroni_node.name, {}) -%}
+---
+scope: demo
+namespace: /service
+name: {{ patroni_node.name }}
+
+restapi:
+  connect_address: {{ address }}:8008
+
+citus:
+  group: {{ patroni_node.group }}
+  database: citus
+
+postgresql:
+  connect_address: {{ address }}:5432
+{%- if 'pgbackrest' in (patroni_create_replica_methods | default([])) %}{{ '\n' -}}
+{% set stanzas = {0: patroni_pgbackrest_stanza_coord | default('coord'), 1: patroni_pgbackrest_stanza_worker1 | default('worker1'), 2: patroni_pgbackrest_stanza_worker2 | default('worker2')} %}
+{% set config = patroni_pgbackrest_container_config | default('/etc/pgbackrest/pgbackrest.conf') %}
+  pgbackrest:
+    command: {{ ('pgbackrest --config=' ~ (config | quote) ~ ' --stanza=' ~ (stanzas[patroni_node.group | int] | quote) ~ ' --delta restore') | tojson }}
+    keep_data: true
+    no_params: true
+{% endif %}
+{% if tags %}{{ '\n' -}}
+tags:
+{% for key, value in tags | dictsort %}
+  {{ key }}: {{ value | tojson }}
+{% endfor %}
+{% endif -%}

@@ -18,7 +18,7 @@ ctl:
   cacert: /etc/postgresql/certs/ca.crt
 
 etcd3:
-  hosts: etcd1:2379,etcd2:2379,etcd3:2379
+  hosts: {{ patroni_etcd_hosts | default(patroni_topology_defaults.etcd_hosts) | join(',') }}
 
 bootstrap:
   dcs:
@@ -111,3 +111,6 @@ postgresql:
   bin_dir: /usr/lib/postgresql/17/bin
   basebackup:
     checkpoint: fast
+{% if patroni_create_replica_methods is defined %}
+  create_replica_methods: {{ patroni_create_replica_methods | tojson }}
+{% endif %}

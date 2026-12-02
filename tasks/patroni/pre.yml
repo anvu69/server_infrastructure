@@ -1,4 +1,9 @@
 ---
+- name: Load Patroni topology defaults
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/tasks/patroni/topology-defaults.yml"
+    name: patroni_topology_defaults
+
 - name: Ensure deployment directories exist
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -15,19 +20,12 @@
 
 - name: Ensure PostgreSQL data directories are writable by the container postgres user
   ansible.builtin.file:
-    path: "{{ patroni_data_dir }}/{{ item }}"
+    path: "{{ patroni_data_dir }}/{{ item.name }}"
     state: directory
     owner: "{{ patroni_container_uid }}"
     group: "{{ patroni_container_gid }}"
     mode: "0700"
-  loop:
-    - coord1
-    - coord2
-    - coord3
-    - work1-1
-    - work1-2
-    - work2-1
-    - work2-2
+  loop: "{{ patroni_nodes | default(patroni_topology_defaults.nodes) }}"
 
 - name: Ensure etcd data directories are writable by the container postgres user
   ansible.builtin.file:
@@ -36,10 +34,7 @@
     owner: "{{ patroni_container_uid }}"
     group: "{{ patroni_container_gid }}"
     mode: "0700"
-  loop:
-    - etcd1
-    - etcd2
-    - etcd3
+  loop: "{{ patroni_etcd_members | default(patroni_topology_defaults.etcd_members) }}"
 
 - name: Render Patroni base config
   ansible.builtin.template:
@@ -49,37 +44,34 @@
     group: root
     mode: "0644"
 
-- name: Copy Patroni node configs
-  ansible.builtin.copy:
-    src: "./docker/patroni/config/patroni/nodes/{{ item }}.yml"
-    dest: "{{ patroni_compose_dir }}/config/patroni/nodes/{{ item }}.yml"
+- name: Render local Patroni node configs
+  ansible.builtin.template:
+    src: templates/patroni/node.yml.j2
+    dest: "{{ patroni_compose_dir }}/config/patroni/nodes/{{ patroni_node.name }}.yml"
     owner: root
     group: root
     mode: "0644"
-  loop:
-    - coord1
-    - coord2
-    - coord3
-    - work1-1
-    - work1-2
-    - work2-1
-    - work2-2
+  loop: "{{ patroni_nodes | default(patroni_topology_defaults.nodes) }}"
+  loop_control:
+    loop_var: patroni_node
 
 - name: Generate Patroni SSL files
   ansible.builtin.import_tasks: generate-ssl.yml
 
 - name: Render HAProxy confd template
   ansible.builtin.import_tasks: generate-haproxy-config.yml
+  when: patroni_run_haproxy | default(true) | bool
 
 - name: Render PgBouncer config
   ansible.builtin.import_tasks: generate-pgbouncer-config.yml
+  when: patroni_run_pgbouncer | default(true) | bool
 
 - name: Render pgBackRest config
   ansible.builtin.import_tasks: generate-pgbackrest-config.yml
 
-- name: Copy docker compose file
-  ansible.builtin.copy:
-    src: ./docker/patroni/docker-compose.yml
+- name: Render Docker Compose file
+  ansible.builtin.template:
+    src: templates/patroni/docker-compose.yml.j2
     dest: "{{ patroni_compose_dir }}/docker-compose.yml"
     owner: root
     group: root
