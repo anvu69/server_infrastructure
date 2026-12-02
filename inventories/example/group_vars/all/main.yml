@@ -43,6 +43,16 @@ patroni_nodes:
   - { name: work2-2, group: 2, kind: worker }
 patroni_run_haproxy: true
 patroni_run_pgbouncer: true
+# Optional replica-first read path. Set an explicit DB allowlist to enable it.
+patroni_run_read_path: false
+patroni_read_max_lag: 16MB  # Maximum replica lag.
+patroni_read_databases: []  # e.g. [bidding]; no wildcard.
+patroni_read_pool_mode: transaction
+patroni_read_default_pool_size: 20
+patroni_read_reserve_pool_size: 5
+patroni_read_max_client_conn: 500
+patroni_read_server_lifetime: 900  # Seconds.
+patroni_read_server_idle_timeout: 120  # Seconds.
 # Bind member ports only to WireGuard; use a separate alias per local member sharing ports.
 patroni_publish: {}  # e.g. {coord4: 10.77.0.2, etcd4: 10.77.0.2}
 patroni_extra_hosts: {}  # e.g. {coord1: 10.77.0.12, etcd1: 10.77.0.11}

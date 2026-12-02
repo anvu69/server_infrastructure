@@ -314,8 +314,8 @@ Remove `<log dir>/conf` only after all three checks succeed.
 4. Add `cloudflared-tunnel` to the target host's `vault_services` and run
    `ansible-playbook install-cloudflared-tunnel.yml -l <host>`. If you override
    `patroni_tunnel_network`, set `cloudflared_tunnel_network` to the same name.
-   PgBouncer is the only Patroni service on this bridge; the connector does not
-   join the existing `citus` bridge.
+   Only PgBouncer and the optional [read PgBouncer](#read-path) join this
+   bridge; the connector does not join `citus`.
 
 Upload `ca.crt` from the Patroni SSL directory, not the server certificate or
 private key. The server certificate must include `DNS:pgbouncer` so Workers VPC
@@ -343,6 +343,47 @@ When `pgbouncer.ini` changes, including via `patroni_pgbouncer_users`, Ansible
 replaces the inode of that single-file bind mount, so HUP still sees the old
 file. Run `docker restart citus-pgbouncer` to pick up the new file; expect client
 connections to drop for a few seconds.
+
+## Read path
+
+```mermaid
+flowchart LR
+  App -->|5432| P[citus-pgbouncer-ro]
+  P -->|5000| H[citus-haproxy-ro]
+  H -->|preferred| R[Streaming group 0 replicas]
+  H -->|no healthy replica| W[Group 0 primary]
+```
+
+Off by default. On a host with a deployed Patroni stack, set
+`patroni_run_read_path: true` and `patroni_read_databases: [bidding]` (replace
+`bidding` with the databases allowed on the read path). The replica lag limit
+is `patroni_read_max_lag` (default `16MB`). The `patroni_read_*` pool variables
+in the [example inventory](../../inventories/example/group_vars/all/main.yml)
+control pool mode, capacity, lifetime, and idle timeout.
+
+Preview the Compose diff with
+`ansible-playbook -i inventories/prod install-patroni-read-path.yml -l <host> --check --diff`,
+then run without `--check --diff` to start only the two new services. Connect to
+`pgbouncer-ro:5432` on `citus` or `tunnel`; neither proxy publishes host ports.
+The reader shares the existing PgBouncer userlist and TLS files; send HUP to
+`citus-pgbouncer-ro` after in-place userlist updates. If clients verify the
+hostname, include `DNS:pgbouncer-ro` in `patroni_ssl_extra_sans` and ensure the
+deployed leaf certificate includes it before rollout.
+Use a non-owner role with read-only grants: fallback to the primary does not
+enforce read-only SQL. Routing is per server connection, so pooled connections
+already on the primary can remain there until they expire.
+
+To drain a replica from reads, set `noloadbalance: true` under that member in
+`patroni_node_tags` and reload that Patroni member. HAProxy removes it after the
+configured check failures and closes its proxied sessions.
+
+Rollback from the deployment directory:
+`docker compose stop haproxy-ro pgbouncer-ro`. Then set
+`patroni_run_read_path: false` to omit the services from future renders; the
+flag alone does not stop running containers. The write path is unaffected.
+To apply later edits to the read-path config files, stop only these two
+services before rerunning the targeted playbook so their file bind mounts
+pick up the replacements.
 
 ## Operational notes
 
