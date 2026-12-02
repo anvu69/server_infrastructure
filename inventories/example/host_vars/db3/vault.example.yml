@@ -1,0 +1,4 @@
+---
+vault_db3_ansible_host: 198.51.100.13
+vault_db3_ssh_key: CHANGE_ME_USE_VAULT
+vault_services: [wireguard, patroni]

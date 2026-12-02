@@ -1,0 +1,4 @@
+---
+vault_db2_ansible_host: 192.0.2.12
+vault_db2_ssh_key: CHANGE_ME_USE_VAULT
+vault_services: [wireguard, patroni]
