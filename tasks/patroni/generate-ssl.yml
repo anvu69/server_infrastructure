@@ -166,7 +166,7 @@
         group: root
         mode: "0644"
       loop:
-        - { name: server.crt, content: "{{ patroni_ssl_signed_cert.stdout ~ '\\n' }}" }
+        - { name: server.crt, content: "{{ patroni_ssl_signed_cert.stdout }}\n" }
         - { name: ca.crt, content: "{{ patroni_ssl_shared_ca.content | b64decode }}" }
 
 - name: Build HAProxy combined PEM
