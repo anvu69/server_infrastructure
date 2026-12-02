@@ -163,6 +163,31 @@ it should run. A service name is the playbook filename without `install-` and
 - `ansible-playbook -i inventories/prod tools/service-drift.yml` compares the
   declarations with Compose container states on each host.
 
+### WireGuard mesh
+
+Add `wireguard` to each mesh host's `vault_services`. Set `wireguard_addresses`
+per host to a nonempty list of unique IPv4 CIDRs, for example
+`[10.77.0.1/24, 10.77.0.11/32]`. The first address is the primary peer address;
+additional addresses can be used for Docker publishes such as
+`10.77.0.11:5432` instead of binding PostgreSQL on every interface.
+Peers use `ansible_host` and UDP port `51820` by default. Set
+`wireguard_endpoint` or `wireguard_port` on a host to override those values.
+
+Include every WireGuard host in the same run, including when adding a host,
+so all peers can exchange public keys. Do not roll out one host at a time.
+Replace the host list with all of your mesh hosts:
+
+```shell
+ansible-playbook install-wireguard.yml -l srv1,srv2,srv3
+```
+
+Peer-only changes apply without taking `wg0` down. Changing its addresses
+restarts `wg-quick@wg0` and drops tunnel connections for a few seconds.
+Docker is ordered after WireGuard at startup but is never restarted by this
+playbook. If firewalld is running, the playbook opens the WireGuard UDP port
+in its default zone and assigns `wg0` to `trusted`, without reloading
+firewalld. Allow the UDP port in any upstream firewall as well.
+
 ### Coverage of existing services
 
 In production, shared service settings live in `group_vars/all/main.yml`

@@ -166,3 +166,10 @@ betterstack_collector_tag: "1.2.5"
 # meilisearch_mem_limit: 2g
 # meilisearch_max_indexing_memory: 1Gb
 # meilisearch_max_indexing_threads: 2
+
+# WireGuard mesh; enable wireguard in each participating host's vault_services.
+wireguard_port: 51820
+# Set unique IPv4 CIDRs in each host's host_vars; the first is the primary address.
+# wireguard_addresses: [10.77.0.1/24, 10.77.0.11/32, 10.77.0.12/32]
+# Optional public endpoint host or IP; defaults to ansible_host.
+# wireguard_endpoint: 192.0.2.10

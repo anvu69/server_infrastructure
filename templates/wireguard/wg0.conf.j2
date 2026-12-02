@@ -1,0 +1,15 @@
+[Interface]
+Address = {{ wireguard_addresses | join(', ') }}
+ListenPort = {{ wireguard_port | default(51820) }}
+PrivateKey = @WIREGUARD_PRIVATE_KEY@
+Table = main
+{% for host in wireguard_peers %}
+{% set peer = hostvars[host] %}
+{% set endpoint = peer.wireguard_endpoint | default(peer.ansible_host) %}
+
+[Peer]
+PublicKey = {{ peer.wireguard_public_key }}
+Endpoint = {{ '[' ~ endpoint ~ ']' if ':' in endpoint and not endpoint.startswith('[') else endpoint }}:{{ peer.wireguard_port | default(51820) }}
+AllowedIPs = {% for address in peer.wireguard_addresses %}{{ address.split('/')[0] }}/32{{ ', ' if not loop.last }}{% endfor %}{{ '\n' -}}
+PersistentKeepalive = 25
+{% endfor %}
