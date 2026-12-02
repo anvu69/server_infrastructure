@@ -3,6 +3,7 @@
 {% set nodes = patroni_nodes | default(patroni_topology_defaults.nodes) -%}
 {% set run_haproxy = patroni_run_haproxy | default(true) | bool -%}
 {% set run_pgbouncer = patroni_run_pgbouncer | default(true) | bool -%}
+{% set run_read_path = patroni_run_read_path | default(false) | bool -%}
 {% set extra_hosts = patroni_extra_hosts | default({}) | dictsort -%}
 {% set published = patroni_publish | default({}) -%}
 {% set etcd_advertise = patroni_etcd_advertise | default({}) -%}
@@ -128,7 +129,7 @@ networks:
     name: ${PATRONI_TUNNEL_NETWORK:-patroni_tunnel}
     driver: bridge
 
-services:{{ ' {}' if not (etcd_members or nodes or run_haproxy or run_pgbouncer) else '' }}
+services:{{ ' {}' if not (etcd_members or nodes or run_haproxy or run_pgbouncer or run_read_path) else '' }}
 {% for member in etcd_members %}
 {% if not loop.first %}
 
@@ -252,3 +253,57 @@ services:{{ ' {}' if not (etcd_members or nodes or run_haproxy or run_pgbouncer)
       - ${PATRONI_PGBACKREST_LOG_DIR:-./runtime/pgbackrest/log}:/var/log/pgbackrest:z
       - ${PATRONI_DATA_DIR:-./runtime/data}/{{ node.name }}:/home/postgres/data:Z
 {% endfor %}
+{% if run_read_path %}
+{% if etcd_members or nodes or run_haproxy or run_pgbouncer %}
+
+{% endif %}
+  haproxy-ro:
+    image: ${PATRONI_IMAGE:-anvu69/patroni-citus:4.1.3-pgbr}
+    container_name: citus-haproxy-ro
+    hostname: haproxy-ro
+    restart: unless-stopped
+    logging: *default-logging
+    oom_score_adj: ${PATRONI_OOM_SCORE_ADJ:--800}
+    networks: [citus]
+{{ placement('haproxy-ro') }}    command: haproxy
+    environment:
+      <<: *cluster-env
+      ETCDCTL_ENDPOINTS: http://{{ etcd_hosts | join(',http://') }}
+      PATRONI_CITUS_GROUP: 0
+    volumes:
+      - ${PATRONI_SSL_DIR:-./runtime/ssl}/ca.crt:/etc/ssl/certs/ssl-cert-snakeoil.pem:ro,z
+      - ${PATRONI_SSL_DIR:-./runtime/ssl}/server.key:/etc/ssl/private/ssl-cert-snakeoil.key:ro,z
+      - ${PATRONI_SSL_DIR:-./runtime/ssl}/server.pem:/etc/ssl/private/ssl-cert-snakeoil.crt:ro,z
+      - ./runtime/haproxy-ro/haproxy-citus.tmpl:/etc/confd/templates/haproxy.tmpl:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5000"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+
+  pgbouncer-ro:
+    image: ${PATRONI_PGBOUNCER_IMAGE:-edoburu/pgbouncer:v1.25.2-p0}
+    container_name: citus-pgbouncer-ro
+    hostname: pgbouncer-ro
+    restart: unless-stopped
+    logging: *default-logging
+    oom_score_adj: ${PATRONI_OOM_SCORE_ADJ:--800}
+    networks: [citus, tunnel]
+    depends_on: [haproxy-ro]
+    # The image entrypoint may append DB_USER. The existing userlist is read-only here.
+    entrypoint: ["/usr/bin/pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
+{{ placement('pgbouncer-ro') }}    environment:
+      DB_USER: ${PATRONI_PGBOUNCER_DB_USER:-postgres}
+      DB_PASSWORD: ${PATRONI_SUPERUSER_PASSWORD:?set by Ansible}
+      AUTH_TYPE: scram-sha-256
+    volumes:
+      - ${PATRONI_SSL_DIR:-./runtime/ssl}:/etc/postgresql/certs:ro,z
+      - ./runtime/pgbouncer-ro/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro,z
+      - ${PATRONI_PGBOUNCER_CONFIG_DIR:-./runtime/pgbouncer}/tls:/etc/pgbouncer/tls:ro,z
+      - type: bind
+        source: ${PATRONI_PGBOUNCER_CONFIG_DIR:-./runtime/pgbouncer}/userlist.txt
+        target: /etc/pgbouncer/userlist.txt
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+{% endif %}
