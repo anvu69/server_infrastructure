@@ -142,14 +142,14 @@ services:{{ ' {}' if not (etcd_members or nodes or run_haproxy or run_pgbouncer)
     logging: *default-logging
     oom_score_adj: ${PATRONI_OOM_SCORE_ADJ:--800}
     networks: [citus]
-{% if patroni_etcd_advertise_client_urls | default(false) | bool %}
-    environment:
-      <<: *etcd-env
-      ETCD_ADVERTISE_CLIENT_URLS: http://{{ advertise }}:2379
-{% else %}
     environment: *etcd-env
-{% endif %}
+{% if patroni_etcd_advertise_client_urls | default(false) | bool %}
+{# The image entrypoint appends its own -advertise-client-urls (container IP), overriding ETCD_ADVERTISE_CLIENT_URLS; bypass it and pass the flag directly. #}
+    entrypoint: ["etcd"]
+    command: --name {{ member }} --data-dir /var/lib/etcd --initial-advertise-peer-urls http://{{ advertise }}:2380 --auto-compaction-retention=1 --advertise-client-urls http://{{ advertise }}:2379
+{% else %}
     command: etcd --name {{ member }} --data-dir /var/lib/etcd --initial-advertise-peer-urls http://{{ advertise }}:2380
+{% endif %}
 {{ placement(member) }}{{ publish(member, [2379, 2380]) }}    volumes:
       - ${PATRONI_ETCD_DATA_DIR:-./runtime/etcd}/{{ member }}:/var/lib/etcd:Z
 {% endfor %}
