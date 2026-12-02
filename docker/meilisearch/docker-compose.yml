@@ -21,6 +21,8 @@ services:
     volumes:
       - ${MEILISEARCH_DATA_DIR:?}:/meili_data
     mem_limit: ${MEILISEARCH_MEM_LIMIT:?}
+    # Same as mem_limit: large reindexes otherwise push ~1 GB into host swap, shared with the DB.
+    memswap_limit: ${MEILISEARCH_MEM_LIMIT:?}
     networks:
       - tunnel
     healthcheck:
