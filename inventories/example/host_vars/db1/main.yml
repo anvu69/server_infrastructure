@@ -1,0 +1,56 @@
+---
+ansible_host: "{{ vault_db1_ansible_host }}"
+ansible_ssh_private_key_file: "{{ vault_db1_ssh_key }}"
+
+wireguard_addresses:
+  - 10.77.0.1/24
+  # Keep the original advertised names; each local member needs its own IP
+  # where published ports overlap. Peers route the aliases through db1.
+  - 10.77.0.11/32
+  - 10.77.0.21/32
+  - 10.77.0.22/32
+  - 10.77.0.23/32
+  - 10.77.0.24/32
+  - 10.77.0.31/32
+
+# Final placement after migration. coord1 is the preferred coordinator primary.
+patroni_nodes:
+  - { name: coord1, group: 0, kind: coord }
+  - { name: work1-1, group: 1, kind: worker }
+  - { name: work1-2, group: 1, kind: worker }
+  - { name: work2-1, group: 2, kind: worker }
+  - { name: work2-2, group: 2, kind: worker }
+patroni_etcd_members: [etcd1]
+patroni_publish:
+  etcd1: 10.77.0.11
+  work1-1: 10.77.0.21
+  work1-2: 10.77.0.22
+  work2-1: 10.77.0.23
+  work2-2: 10.77.0.24
+  coord1: 10.77.0.31
+patroni_run_haproxy: true
+patroni_run_pgbouncer: true
+
+# Final etcd membership, not the membership to use while adding nodes.
+patroni_etcd_hosts: ['etcd1:2379', '10.77.0.2:2379', '10.77.0.3:2379']
+patroni_etcd_advertise_client_urls: true
+patroni_etcd_initial_cluster: etcd1=http://etcd1:2380,etcd4=http://10.77.0.2:2380,etcd5=http://10.77.0.3:2380
+patroni_etcd_initial_cluster_state: existing
+
+# Keep the running cluster's scope and credentials; the other hosts use this CA.
+patroni_scope: demo
+patroni_ssl_ca_host: db1
+patroni_restapi_password: "{{ vault_db1_patroni_restapi_password }}"
+patroni_superuser_password: "{{ vault_db1_patroni_superuser_password }}"
+patroni_replication_password: "{{ vault_db1_patroni_replication_password }}"
+patroni_rewind_password: "{{ vault_db1_patroni_rewind_password }}"
+patroni_haproxy_stats_password: "{{ vault_db1_patroni_haproxy_stats_password }}"
+patroni_pgbackrest_repo_s3_key: "{{ vault_db1_patroni_pgbackrest_repo_s3_key }}"
+patroni_pgbackrest_repo_s3_key_secret: "{{ vault_db1_patroni_pgbackrest_repo_s3_key_secret }}"
+
+# The separate cloudflared-tunnel service connects to this PgBouncer bridge.
+patroni_pgbouncer_client_tls_sslmode: allow
+cloudflared_tunnel_token: "{{ vault_db1_cloudflared_tunnel_token }}"
+
+# Enable timers only after all stanzas have a successful first full backup.
+patroni_pgbackrest_timers: true

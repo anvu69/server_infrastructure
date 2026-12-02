@@ -87,6 +87,10 @@ directories on fast local storage.
 
 ## Multi-host
 
+The [example inventory](../../inventories/example/README.md#multi-host-patroni-example)
+shows the final three-host placement: one etcd member and coordinator per
+host, with both Citus worker groups and the tunnel connector on `db1`.
+
 - Connect the hosts over WireGuard. Select local services with
   `patroni_etcd_members`, `patroni_nodes` (`name`, `group`, `kind`), and
   `patroni_run_haproxy` / `patroni_run_pgbouncer`. A PgBouncer without local
@@ -94,7 +98,7 @@ directories on fast local storage.
   pointing to a reachable proxy.
 - Use `patroni_publish` to bind each member to an IP on the WireGuard interface.
   Members on the same host that share ports need distinct alias IPs (e.g.
-  `coord1` → `10.77.0.12`). Keep an existing node's advertised name and map it
+  `coord1` → `10.77.0.31`). Keep an existing node's advertised name and map it
   in `patroni_extra_hosts` on the other hosts. For a new node that advertises
   its WireGuard IP directly, set `patroni_advertise` and include the IP in
   `patroni_ssl_extra_sans`. Restrict etcd (`2379`/`2380`), PostgreSQL (`5432`)
@@ -115,11 +119,9 @@ directories on fast local storage.
   for signing and returns the signed certificate and `ca.crt`. Set
   `patroni_ssl_force_regenerate` temporarily to reissue a leaf after changing
   its SANs; recreate or reload consumers to pick up the new certificate.
-- Join new coordinators with `patroni_node_tags: {coord4: {nofailover: true}}`.
-  Before cutover, verify streaming and catch-up, then remove the tag and
-  reload Patroni before switchover. When using
-  `patroni_create_replica_methods: [pgbackrest, basebackup]`, confirm each
-  group's stanza has a usable backup and test a restore on a replica first.
+- When using `patroni_create_replica_methods: [pgbackrest, basebackup]`,
+  confirm each group's stanza has a usable backup and test a restore on a
+  replica first.
 - In multi-host layouts `pgbackrest-citus backup` backs up only a local
   primary. If none is found it reports `primary not on this host` and exits
   successfully; `check` and `info` still require a local primary. Run timers
@@ -128,10 +130,67 @@ directories on fast local storage.
   a group. Use `patroni_pgbackrest_*_containers` only to override candidates
   derived from the host's `patroni_nodes`.
 
-The example inventory lists the topology variables and their single-host
-defaults. Updating Compose does not remove old members or recreate existing
-containers by default; coordinate etcd membership changes and targeted
-container recreation separately.
+### Migrate a single-host cluster
+
+Use a private inventory and keep the existing scope, data paths, credentials
+and backup repository. Verify backups before starting. For a new cluster,
+bootstrap the single-host topology on `db1` first; the example's join
+settings are for an existing cluster.
+
+1. Run `install-wireguard.yml` for all three cluster hosts in one play. On
+   `db1`, also assign temporary WireGuard aliases for the members that will
+   be retired (e.g. `10.77.0.12`/`.13` for `etcd2`/`etcd3` and `10.77.0.32`/`.33`
+   for `coord2`/`coord3`). Verify peer reachability before publishing ports.
+2. On `db1`, apply the multi-host settings, including the shared CA and
+   alias publishes, but keep **all existing members** in the topology,
+   including the temporary aliases in `patroni_publish`. Keep the current
+   etcd membership and client endpoints until the new members are online.
+   If any existing etcd peer URL changes, use `etcdctl member update`.
+   Run `install-patroni.yml` for `db1` to render with the default
+   `--no-recreate`. From the deployment directory, use
+   `docker compose up -d --no-deps --force-recreate <service>` for each etcd
+   member in turn; check endpoint health after each. Then roll each Citus
+   group: recreate the standbys, wait for streaming and zero lag, switch
+   over, and recreate the former primary. If switchover returns HTTP 503
+   just after a recreate, wait about 15 seconds, recheck `patronictl list`,
+   and retry. Recreate HAProxy and PgBouncer after the nodes.
+3. For each new host in turn, run `etcdctl member add <name> --peer-urls=<url>`
+   against the healthy cluster (`etcd4` at `http://10.77.0.2:2380`, then
+   `etcd5` at `http://10.77.0.3:2380`). The success line says `Member … added`
+   (lowercase `added`). Use that invocation's `ETCD_INITIAL_CLUSTER` output,
+   not the example's final membership, as `patroni_etcd_initial_cluster`.
+   Keep `patroni_etcd_initial_cluster_state: existing` and then run
+   `install-patroni.yml` limited to the joining host. Its `patroni_extra_hosts`
+   must still include the names of the original members via `db1`'s alias
+   map. If the new etcd container crashes after the add and must be retried,
+   stop it, remove its ID with `etcdctl member remove`, verify the remaining
+   cluster is healthy, then clear **only its data directory**, add it
+   again, and recreate it with the new membership. Never delete a member's
+   data while it is still in the cluster.
+4. Keep `nofailover: true` on each new coordinator until it is streaming
+   with zero lag. Remove the tag from `patroni_node_tags`, render again, and
+   run `docker restart citus-<name>` for that coordinator. A Patroni reload
+   does not see the replacement inode of the single-file config bind mount.
+   Recheck streaming and etcd endpoint health before moving to the next host.
+5. Once both new members are healthy, remove `etcd2` and `etcd3` by ID with
+   `etcdctl member remove`, one at a time. Check `etcdctl endpoint health --cluster`
+   after each removal, then stop and remove that member's container. Drop
+   those services from the inventory, render with the final membership and
+   `patroni_etcd_hosts` on all hosts, and roll PostgreSQL and HAProxy to apply
+   the new endpoint list. Keep both old coordinators in the inventory for now.
+6. Lower `max_connections` through `patronictl edit-config --group 0`, not
+   the bootstrap YAML. Size the limit for all PgBouncer pools and other
+   connections combined. For a **decrease**, restart the primary first,
+   then the replicas one at a time; verify streaming after each.
+7. Retire `coord2` and `coord3` one at a time. Switch over to a retained
+   coordinator if the target is primary, then verify the new primary and
+   run `docker stop -t 120 citus-<name>` followed by `docker rm citus-<name>`.
+   Remove the retired nodes from `patroni_nodes` and remove their temporary
+   aliases after finishing the rollout. Patroni retains their replication
+   slots for `member_slots_ttl` (30 minutes by default) before dropping them
+   automatically.
+   Switch back to `coord1` if it is not already primary and you want it to
+   lead group 0.
 
 ### Small host (8 GB)
 

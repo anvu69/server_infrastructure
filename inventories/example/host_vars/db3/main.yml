@@ -1,0 +1,49 @@
+---
+ansible_host: "{{ vault_db3_ansible_host }}"
+ansible_ssh_private_key_file: "{{ vault_db3_ssh_key }}"
+
+wireguard_addresses: [10.77.0.3/24]
+
+patroni_etcd_members: [etcd5]
+patroni_nodes:
+  - { name: coord5, group: 0, kind: coord }
+patroni_run_haproxy: true
+patroni_run_pgbouncer: true
+
+# There is only one member of each service type, so both can use wg0's IP.
+patroni_publish: {etcd5: 10.77.0.3, coord5: 10.77.0.3}
+patroni_etcd_advertise: {etcd5: 10.77.0.3}
+patroni_advertise: {coord5: 10.77.0.3}
+# Resolve the original members' advertised names to db1's WireGuard aliases.
+patroni_extra_hosts: "{{ hostvars['db1'].patroni_publish }}"
+patroni_etcd_hosts: "{{ hostvars['db1'].patroni_etcd_hosts }}"
+patroni_etcd_advertise_client_urls: true
+# Final membership; on first join use the string returned by etcdctl member add.
+patroni_etcd_initial_cluster: "{{ hostvars['db1'].patroni_etcd_initial_cluster }}"
+patroni_etcd_initial_cluster_state: existing
+
+patroni_ssl_ca_host: db1
+patroni_ssl_extra_sans: ['IP:10.77.0.3']
+patroni_scope: "{{ hostvars['db1'].patroni_scope }}"
+patroni_restapi_password: "{{ hostvars['db1'].vault_db1_patroni_restapi_password }}"
+patroni_superuser_password: "{{ hostvars['db1'].vault_db1_patroni_superuser_password }}"
+patroni_replication_password: "{{ hostvars['db1'].vault_db1_patroni_replication_password }}"
+patroni_rewind_password: "{{ hostvars['db1'].vault_db1_patroni_rewind_password }}"
+patroni_haproxy_stats_password: "{{ hostvars['db1'].vault_db1_patroni_haproxy_stats_password }}"
+patroni_pgbackrest_repo_s3_key: "{{ hostvars['db1'].vault_db1_patroni_pgbackrest_repo_s3_key }}"
+patroni_pgbackrest_repo_s3_key_secret: "{{ hostvars['db1'].vault_db1_patroni_pgbackrest_repo_s3_key_secret }}"
+
+# Temporarily block promotion until the new coordinator is streaming and caught up.
+patroni_node_tags: {coord5: {nofailover: true}}
+
+# An 8 GB host needs room for etcd and the proxies. Swap is included in the 8g cap.
+patroni_mem_limits: {coord5: {mem_limit: 6g, memswap_limit: 8g}}
+patroni_host_swap_size: 4G
+patroni_host_sysctl: {vm.swappiness: 10}
+
+# Halve the default server pools; configure the aggregate budget across all hosts.
+patroni_pgbouncer_default_pool_size: 40
+patroni_pgbouncer_reserve_pool_size: 10
+patroni_pgbouncer_server_lifetime: 900
+patroni_pgbouncer_server_idle_timeout: 120
+patroni_pgbackrest_timers: true
