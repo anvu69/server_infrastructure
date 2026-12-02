@@ -1,0 +1,3 @@
+{% for key, value in patroni_host_sysctl | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}

@@ -11,6 +11,9 @@
         service: patroni
 
   tasks:
+    - name: Apply optional Patroni host tuning
+      ansible.builtin.import_tasks: tasks/patroni/host-tuning.yml
+
     - name: Prepare Patroni compose files
       ansible.builtin.import_tasks: tasks/patroni/pre.yml
 

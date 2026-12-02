@@ -11,6 +11,12 @@ pool_mode = {{ patroni_pgbouncer_pool_mode | default('session') }}
 max_client_conn = {{ patroni_pgbouncer_max_client_conn | default(1000) }}
 default_pool_size = {{ patroni_pgbouncer_default_pool_size | default(80) }}
 reserve_pool_size = {{ patroni_pgbouncer_reserve_pool_size | default(20) }}
+{% if patroni_pgbouncer_server_lifetime is defined %}
+server_lifetime = {{ patroni_pgbouncer_server_lifetime }}
+{% endif %}
+{% if patroni_pgbouncer_server_idle_timeout is defined %}
+server_idle_timeout = {{ patroni_pgbouncer_server_idle_timeout }}
+{% endif %}
 ignore_startup_parameters = {{ patroni_pgbouncer_ignore_startup_parameters | default('extra_float_digits,options') }}
 server_tls_sslmode = {{ patroni_pgbouncer_server_tls_sslmode | default('verify-ca') }}
 server_tls_ca_file = /etc/postgresql/certs/ca.crt

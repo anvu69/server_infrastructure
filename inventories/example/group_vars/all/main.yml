@@ -31,6 +31,35 @@ patroni_namespace: /service
 # Match the existing database when deploying onto a running cluster.
 patroni_citus_database: citus
 patroni_etcd_initial_cluster_token: citus-cluster
+# Per-host placement; leave these defaults for a single Docker host.
+patroni_etcd_members: [etcd1, etcd2, etcd3]
+patroni_nodes:
+  - { name: coord1, group: 0, kind: coord }
+  - { name: coord2, group: 0, kind: coord }
+  - { name: coord3, group: 0, kind: coord }
+  - { name: work1-1, group: 1, kind: worker }
+  - { name: work1-2, group: 1, kind: worker }
+  - { name: work2-1, group: 2, kind: worker }
+  - { name: work2-2, group: 2, kind: worker }
+patroni_run_haproxy: true
+patroni_run_pgbouncer: true
+# Bind member ports only to WireGuard; use a separate alias per local member sharing ports.
+patroni_publish: {}  # e.g. {coord4: 10.77.0.2, etcd4: 10.77.0.2}
+patroni_extra_hosts: {}  # e.g. {coord1: 10.77.0.12, etcd1: 10.77.0.11}
+patroni_advertise: {}  # defaults to each node name; e.g. {coord4: 10.77.0.2}
+patroni_node_tags: {}  # e.g. {coord4: {nofailover: true}}
+# Leave unset for Patroni's default basebackup.
+# patroni_create_replica_methods: [pgbackrest, basebackup]
+patroni_etcd_initial_cluster: etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+patroni_etcd_initial_cluster_state: new  # use existing after etcdctl member add
+patroni_etcd_advertise: {}  # defaults to each etcd name; e.g. {etcd4: 10.77.0.2}
+patroni_etcd_advertise_client_urls: false  # enable for multi-host
+patroni_etcd_hosts: ['etcd1:2379', 'etcd2:2379', 'etcd3:2379']  # e.g. ['etcd1:2379', '10.77.0.2:2379']
+# A coordinator cap confines memory pressure to its container instead of risking etcd.
+patroni_mem_limits: {}  # e.g. {coord4: {mem_limit: 5g, memswap_limit: 6g}}
+# Leave host-wide changes unset unless needed.
+# patroni_host_swap_size: 4G
+# patroni_host_sysctl: {vm.swappiness: 10, vm.overcommit_memory: 0}
 patroni_restapi_username: admin
 patroni_restapi_password: "{{ vault_patroni_restapi_password }}"
 patroni_superuser_username: postgres
@@ -45,6 +74,9 @@ patroni_ssl_state: HCM
 patroni_ssl_locality: Ho Chi Minh
 patroni_ssl_org: Patroni Citus
 patroni_ssl_days: 3650
+patroni_ssl_extra_sans: []  # e.g. ['IP:10.77.0.2', 'DNS:db-b.example']
+# Set the same CA owner on every host, including the signer. Unset uses a local CA.
+# patroni_ssl_ca_host: host-a
 
 # PostgreSQL settings applied only when bootstrapping new Patroni groups.
 # Keep citus first; add pg_search after citus only if the image ships it.
@@ -91,6 +123,9 @@ patroni_pgbouncer_pool_mode: session
 patroni_pgbouncer_max_client_conn: 1000
 patroni_pgbouncer_default_pool_size: 80
 patroni_pgbouncer_reserve_pool_size: 20
+# Leave unset to use PgBouncer defaults (seconds).
+# patroni_pgbouncer_server_lifetime: 1800
+# patroni_pgbouncer_server_idle_timeout: 300
 # Pools are per (database, user); keep the sum of pool sizes and reserves below max_connections - superuser_reserved_connections.
 # patroni_pgbouncer_users: {app_a: {pool_size: 60}}
 patroni_pgbouncer_users: {}
@@ -119,9 +154,10 @@ patroni_pgbackrest_heartbeat_url: ""
 patroni_pgbackrest_stanza_coord: coord
 patroni_pgbackrest_stanza_worker1: worker1
 patroni_pgbackrest_stanza_worker2: worker2
-patroni_pgbackrest_coord_containers: [citus-coord1, citus-coord2, citus-coord3]
-patroni_pgbackrest_worker1_containers: [citus-work1-1, citus-work1-2]
-patroni_pgbackrest_worker2_containers: [citus-work2-1, citus-work2-2]
+# Container candidates default to local patroni_nodes filtered by Citus group.
+# patroni_pgbackrest_coord_containers: [citus-coord4]
+# patroni_pgbackrest_worker1_containers: [citus-work1-1]
+# patroni_pgbackrest_worker2_containers: [citus-work2-1]
 patroni_pgbackrest_repo_type: s3
 patroni_pgbackrest_repo_s3_bucket: CHANGE_ME
 patroni_pgbackrest_repo_s3_endpoint: "<bucket S3 endpoint without https://>"

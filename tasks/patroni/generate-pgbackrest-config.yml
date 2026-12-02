@@ -1,4 +1,10 @@
 ---
+- name: Load Patroni topology defaults for standalone pgBackRest deployments
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/tasks/patroni/topology-defaults.yml"
+    name: patroni_topology_defaults
+  when: patroni_topology_defaults is undefined
+
 - name: Set pgBackRest config directory
   ansible.builtin.set_fact:
     patroni_pgbackrest_config_dir_effective: "{{ patroni_pgbackrest_config_dir | default((patroni_compose_dir | default('/docker/patroni')) ~ '/runtime/pgbackrest') }}"

@@ -1,8 +1,9 @@
 # Patroni / Citus
 
-Deploys a single Docker host with three etcd members, a three-node Citus
-coordinator group and two two-node worker groups. Applications connect
-through PgBouncer and HAProxy to the current coordinator primary.
+By default, deploys one Docker host with three etcd members, a three-node
+Citus coordinator group and two two-node worker groups. Applications connect
+through PgBouncer and HAProxy to the current coordinator primary. Ansible
+renders Compose from [`docker-compose.yml.j2`](../../templates/patroni/docker-compose.yml.j2).
 
 ## Host mới
 
@@ -83,6 +84,67 @@ through PgBouncer and HAProxy to the current coordinator primary.
 By default, the runtime files are under `/docker/patroni/runtime` and
 PgBouncer is published on `127.0.0.1:26432`. Keep the PostgreSQL and etcd data
 directories on fast local storage.
+
+## Multi-host
+
+- Connect the hosts over WireGuard. Select local services with
+  `patroni_etcd_members`, `patroni_nodes` (`name`, `group`, `kind`), and
+  `patroni_run_haproxy` / `patroni_run_pgbouncer`. A PgBouncer without local
+  HAProxy needs `patroni_pgbouncer_server_host` and `patroni_pgbouncer_server_port`
+  pointing to a reachable proxy.
+- Use `patroni_publish` to bind each member to an IP on the WireGuard interface.
+  Members on the same host that share ports need distinct alias IPs (e.g.
+  `coord1` → `10.77.0.12`). Keep an existing node's advertised name and map it
+  in `patroni_extra_hosts` on the other hosts. For a new node that advertises
+  its WireGuard IP directly, set `patroni_advertise` and include the IP in
+  `patroni_ssl_extra_sans`. Restrict etcd (`2379`/`2380`), PostgreSQL (`5432`)
+  and Patroni REST (`8008`) to the private network.
+- Make etcd client and peer URLs reachable from every host. Set
+  `patroni_etcd_advertise_client_urls: true`, `patroni_etcd_advertise` where
+  the advertised host differs from the member name, and `patroni_etcd_hosts`
+  to the reachable client endpoints. On an existing cluster, use
+  `etcdctl member update` for any changed peer URL. Run `etcdctl member add`
+  on the healthy cluster **before** deploying each new member. Use the
+  resulting membership string as `patroni_etcd_initial_cluster` and set
+  `patroni_etcd_initial_cluster_state: existing`. Wait for the new member
+  to be healthy before the next membership change.
+- Point `patroni_ssl_ca_host` to the same existing inventory host on all
+  members, including that host itself. Deploy or verify the CA host first.
+  Its `ca.key` stays there; Ansible sends only the CSR and public extensions
+  for signing and returns the signed certificate and `ca.crt`. Set
+  `patroni_ssl_force_regenerate` temporarily to reissue a leaf after changing
+  its SANs; recreate or reload consumers to pick up the new certificate.
+- Join new coordinators with `patroni_node_tags: {coord4: {nofailover: true}}`.
+  Before cutover, verify streaming and catch-up, then remove the tag and
+  reload Patroni before switchover. When using
+  `patroni_create_replica_methods: [pgbackrest, basebackup]`, confirm each
+  group's stanza has a usable backup and test a restore on a replica first.
+- In multi-host layouts `pgbackrest-citus backup` backs up only a local
+  primary. If none is found it reports `primary not on this host` and exits
+  successfully; `check` and `info` still require a local primary. Run timers
+  on every host eligible to lead a group, and monitor backup freshness in the
+  shared repository; a successful timer heartbeat alone can mean it skipped
+  a group. Use `patroni_pgbackrest_*_containers` only to override candidates
+  derived from the host's `patroni_nodes`.
+
+The example inventory lists the topology variables and their single-host
+defaults. Updating Compose does not remove old members or recreate existing
+containers by default; coordinate etcd membership changes and targeted
+container recreation separately.
+
+### Small host (8 GB)
+
+For a host with one coordinator, etcd and the proxies, start at
+`patroni_pg_shared_buffers: 1536MB`, `patroni_pg_work_mem: 8MB` and
+`patroni_pg_max_connections: 150`. Set a coordinator memory limit, e.g.
+`patroni_mem_limits: {coord4: {mem_limit: 5g, memswap_limit: 6g}}`, to bound
+OOM to that container and leave RAM for etcd and the host. `memswap_limit`
+is the combined RAM and swap cap. Set `patroni_host_swap_size: 4G` and
+`patroni_host_sysctl: {vm.swappiness: 10, vm.overcommit_memory: 0}` on
+dedicated hosts where host-wide tuning is appropriate. The playbook never
+resizes an existing `/swapfile`. Optionally set
+`patroni_pgbouncer_server_lifetime` and `patroni_pgbouncer_server_idle_timeout`
+in seconds to bound the lifetime of pooled server connections.
 
 ### Small shared hosts
 

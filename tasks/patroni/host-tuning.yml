@@ -1,0 +1,94 @@
+---
+- name: Configure Patroni host swap
+  when: (patroni_host_swap_size | default('') | string | length) > 0
+  block:
+    - name: Convert requested swap size to bytes
+      ansible.builtin.command:
+        argv: [numfmt, --from=iec, --, "{{ patroni_host_swap_size }}"]
+      register: patroni_swap_bytes
+      changed_when: false
+
+    - name: Inspect the existing swap file
+      ansible.builtin.stat:
+        path: /swapfile
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: patroni_swap_file
+
+    - name: Refuse to use a non-regular file for swap
+      ansible.builtin.assert:
+        that: patroni_swap_file.stat.isreg
+        fail_msg: /swapfile exists but is not a regular file; leaving it untouched.
+      when: patroni_swap_file.stat.exists
+
+    - name: Warn about a different existing swap size
+      ansible.builtin.debug:
+        msg: "WARNING: /swapfile is {{ patroni_swap_file.stat.size }} bytes; leaving it unchanged (requested {{ patroni_swap_bytes.stdout }} bytes)."
+      when:
+        - patroni_swap_file.stat.exists
+        - patroni_swap_file.stat.size != (patroni_swap_bytes.stdout | int)
+
+    - name: Create and initialize a new swap file without replacing an existing one
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        swap_tmp=$(mktemp /swapfile.patroni.XXXXXX)
+        trap 'rm -f "$swap_tmp"' EXIT
+        if ! fallocate -l "$PATRONI_SWAP_BYTES" "$swap_tmp"; then
+          dd if=/dev/zero of="$swap_tmp" bs=1M iflag=count_bytes count="$PATRONI_SWAP_BYTES" status=none
+        fi
+        chmod 600 "$swap_tmp"
+        mkswap "$swap_tmp"
+        ln -T "$swap_tmp" /swapfile
+      args:
+        executable: /bin/bash
+        creates: /swapfile
+      environment:
+        PATRONI_SWAP_BYTES: "{{ patroni_swap_bytes.stdout }}"
+      when: not patroni_swap_file.stat.exists
+
+    - name: Ensure swap file permissions
+      ansible.builtin.file:
+        path: /swapfile
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: List active swap areas
+      ansible.builtin.command: swapon --show=NAME --noheadings --raw
+      register: patroni_active_swap
+      changed_when: false
+
+    - name: Enable the configured swap file
+      ansible.builtin.command: swapon /swapfile
+      when: "'/swapfile' not in patroni_active_swap.stdout_lines"
+
+    - name: Enable the swap file at boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: /swapfile none swap sw 0 0
+
+- name: Configure Patroni host sysctls
+  when: (patroni_host_sysctl | default({}) | length) > 0
+  block:
+    - name: Write Patroni host sysctl overrides
+      ansible.builtin.template:
+        src: templates/patroni/sysctl.conf.j2
+        dest: /etc/sysctl.d/90-patroni.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: patroni_sysctl_config
+
+    - name: Detect sysctl runtime drift
+      ansible.builtin.command:
+        argv: [sysctl, -n, "{{ item.key }}"]
+      loop: "{{ patroni_host_sysctl | dict2items }}"
+      register: patroni_sysctl_running
+      changed_when: patroni_sysctl_running.stdout.split() != (item.value | string).split()
+
+    - name: Reload system sysctl configuration
+      ansible.builtin.command: sysctl --system
+      when: patroni_sysctl_config is changed or patroni_sysctl_running is changed

@@ -24,11 +24,22 @@ command="${1:-}"
 group="${2:-}"
 backup_type="${3:-full}"
 
+{% set nodes = patroni_nodes | default(patroni_topology_defaults.nodes) %}
+{% set multi_host = (nodes != patroni_topology_defaults.nodes) or (patroni_publish | default({})) or (patroni_extra_hosts | default({})) %}
+{% macro containers(group, override) -%}
+{% if override is defined -%}
+{{ override | join(' ') }}
+{%- else -%}
+{% for node in nodes if (node.group | int) == group -%}
+citus-{{ node.name }}{{ ' ' if not loop.last else '' }}
+{%- endfor -%}
+{%- endif -%}
+{%- endmacro %}
 containers_for_group() {
   case "$1" in
-    coord) echo "{{ patroni_pgbackrest_coord_containers | default(['citus-coord1', 'citus-coord2', 'citus-coord3']) | join(' ') }}" ;;
-    worker1) echo "{{ patroni_pgbackrest_worker1_containers | default(['citus-work1-1', 'citus-work1-2']) | join(' ') }}" ;;
-    worker2) echo "{{ patroni_pgbackrest_worker2_containers | default(['citus-work2-1', 'citus-work2-2']) | join(' ') }}" ;;
+    coord) echo "{{ containers(0, patroni_pgbackrest_coord_containers) }}" ;;
+    worker1) echo "{{ containers(1, patroni_pgbackrest_worker1_containers) }}" ;;
+    worker2) echo "{{ containers(2, patroni_pgbackrest_worker2_containers) }}" ;;
     *) echo "Unknown group: $1" >&2; exit 1 ;;
   esac
 }
@@ -90,8 +101,16 @@ YAML
     ;;
   backup)
     [ -n "$group" ] || { usage; exit 2; }
+{% if multi_host %}
+    stanza="$(stanza_for_group "$group")"
+    if ! container="$(primary_container_for_group "$group" 2>/dev/null)"; then
+      echo "primary not on this host (group=$group)"
+      exit 0
+    fi
+{% else %}
     container="$(primary_container_for_group "$group")"
     stanza="$(stanza_for_group "$group")"
+{% endif %}
     echo "Running backup type=$backup_type for group=$group stanza=$stanza container=$container"
     run_pgbackrest "$container" --stanza="$stanza" --type="$backup_type" --log-level-console=info backup
     ;;
