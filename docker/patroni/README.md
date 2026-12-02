@@ -102,7 +102,8 @@ directories on fast local storage.
 - Make etcd client and peer URLs reachable from every host. Set
   `patroni_etcd_advertise_client_urls: true`, `patroni_etcd_advertise` where
   the advertised host differs from the member name, and `patroni_etcd_hosts`
-  to the reachable client endpoints. On an existing cluster, use
+  to the reachable client endpoints. This runs etcd directly (bypassing the
+  image entrypoint, which would otherwise advertise the container IP). On an existing cluster, use
   `etcdctl member update` for any changed peer URL. Run `etcdctl member add`
   on the healthy cluster **before** deploying each new member. Use the
   resulting membership string as `patroni_etcd_initial_cluster` and set
