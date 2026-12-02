@@ -1,0 +1,15 @@
+---
+- name: Deploy WireGuard mesh
+  hosts: all
+  become: true
+  gather_facts: false
+  strategy: linear
+  any_errors_fatal: true
+
+  pre_tasks:
+    - import_tasks: tasks/common/only-on-service-hosts.yml
+      vars:
+        service: wireguard
+
+  tasks:
+    - import_tasks: tasks/wireguard/main.yml

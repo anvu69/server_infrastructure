@@ -1,0 +1,206 @@
+---
+- name: Identify the WireGuard mesh peers
+  ansible.builtin.set_fact:
+    wireguard_peers: >-
+      {%- set mesh = namespace(peers=[]) -%}
+      {%- for host in ansible_play_hosts_all | sort
+          if host != inventory_hostname and 'wireguard' in (hostvars[host].vault_services | default([])) -%}
+      {%- set mesh.peers = mesh.peers + [host] -%}
+      {%- endfor -%}
+      {{ mesh.peers }}
+
+- name: Require WireGuard addresses for this host
+  ansible.builtin.assert:
+    that:
+      - wireguard_addresses is defined
+      - wireguard_addresses is sequence and wireguard_addresses is not string and wireguard_addresses is not mapping
+      - wireguard_addresses | length > 0
+    fail_msg: Set wireguard_addresses to a nonempty list of IPv4 CIDRs for {{ inventory_hostname }}.
+
+- name: Identify the package family
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', distribution]
+
+- name: Install WireGuard on Red Hat family hosts
+  when: ansible_facts.os_family == 'RedHat'
+  block:
+    - name: Install WireGuard tools and ping
+      ansible.builtin.dnf:
+        name: [wireguard-tools, iputils]
+        state: present
+  rescue:
+    - name: Enable EPEL for WireGuard tools
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+
+    - name: Install WireGuard tools and ping with EPEL available
+      ansible.builtin.dnf:
+        name: [wireguard-tools, iputils]
+        state: present
+
+- name: Install WireGuard tools and ping on Debian family hosts
+  ansible.builtin.apt:
+    name: [wireguard-tools, iputils-ping]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Create the private WireGuard configuration directory
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Set up and check the live WireGuard mesh
+  when: not ansible_check_mode
+  block:
+    - name: Generate host-local WireGuard keys without rotating an existing private key
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        cd /etc/wireguard
+        work=$(mktemp -d .wg0-key.XXXXXX)
+        trap 'rm -rf -- "$work"' EXIT
+        if [[ ! -e wg0.key ]]; then
+          wg genkey > "$work/wg0.key"
+          mv -- "$work/wg0.key" wg0.key
+          printf 'changed\n'
+        fi
+        wg pubkey < wg0.key > "$work/wg0.pub" 2>/dev/null
+        if ! cmp -s -- "$work/wg0.pub" wg0.pub; then
+          mv -- "$work/wg0.pub" wg0.pub
+          printf 'changed\n'
+        fi
+      args:
+        executable: /bin/bash
+      register: wireguard_key_update
+      changed_when: "'changed' in wireguard_key_update.stdout_lines"
+      no_log: true
+
+    - name: Restrict access to the WireGuard private key
+      ansible.builtin.file:
+        path: /etc/wireguard/wg0.key
+        state: file
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+
+    - name: Read only the local WireGuard public key
+      ansible.builtin.slurp:
+        src: /etc/wireguard/wg0.pub
+      register: wireguard_public_key_file
+
+    - name: Share the public key with the other hosts in this play
+      ansible.builtin.set_fact:
+        wireguard_public_key: "{{ wireguard_public_key_file.content | b64decode | trim }}"
+
+    - name: Render wg0 configuration without the private key
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/templates/wireguard/wg0.conf.j2"
+        dest: /etc/wireguard/wg0.conf.ansible
+        owner: root
+        group: root
+        mode: '0600'
+      diff: false
+
+    - name: Insert the private key on the host and apply wg0 configuration
+      ansible.builtin.script:
+        cmd: "{{ (playbook_dir ~ '/tasks/wireguard/apply-config.sh') | quote }}"
+        executable: /bin/bash
+      register: wireguard_config_apply
+      changed_when: "'changed' in wireguard_config_apply.stdout_lines"
+      no_log: true
+
+    - name: Restrict access to the WireGuard configuration
+      ansible.builtin.file:
+        path: /etc/wireguard/wg0.conf
+        state: file
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+
+    - name: Start and enable wg0 at boot
+      ansible.builtin.systemd_service:
+        name: wg-quick@wg0.service
+        enabled: true
+        state: started
+
+    - name: Check whether firewalld is running
+      ansible.builtin.command: systemctl is-active firewalld.service
+      register: wireguard_firewalld
+      changed_when: false
+      failed_when: wireguard_firewalld.rc not in [0, 3, 4]
+
+    - name: Allow WireGuard UDP and trust wg0 in firewalld without reloading
+      ansible.builtin.shell: |
+        set -euo pipefail
+        default_zone=$(firewall-cmd --get-default-zone)
+        ensure_rule() {
+          local rc
+          if firewall-cmd "${scope[@]}" --zone="$1" "$2" >/dev/null; then
+            return 0
+          else
+            rc=$?
+          fi
+          [[ $rc -eq 1 ]] || return "$rc"
+          firewall-cmd "${scope[@]}" --zone="$1" "$3" >/dev/null
+          printf 'changed\n'
+        }
+        for mode in runtime permanent; do
+          scope=()
+          if [[ $mode == permanent ]]; then
+            scope=(--permanent)
+          fi
+          ensure_rule "$default_zone" "--query-port=$WG_PORT/udp" "--add-port=$WG_PORT/udp"
+          ensure_rule trusted --query-interface=wg0 --change-interface=wg0
+        done
+      args:
+        executable: /bin/bash
+      environment:
+        WG_PORT: "{{ wireguard_port | default(51820) }}"
+      when: wireguard_firewalld.rc == 0
+      register: wireguard_firewall_update
+      changed_when: "'changed' in wireguard_firewall_update.stdout_lines"
+
+- name: Create the Docker systemd drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Order Docker after wg0 without restarting Docker
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/10-after-wireguard.conf
+    content: |
+      [Unit]
+      Wants=wg-quick@wg0.service
+      After=wg-quick@wg0.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: wireguard_docker_order
+
+- name: Reload systemd after changing Docker startup order
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: wireguard_docker_order.changed
+
+- name: Verify the primary WireGuard address of each peer is reachable via wg0
+  ansible.builtin.command:
+    argv: [ping, -I, wg0, -c2, -W2, "{{ wireguard_peer_address }}"]
+  loop: "{{ wireguard_peers }}"
+  loop_control:
+    loop_var: wireguard_peer
+    label: "{{ wireguard_peer }} ({{ wireguard_peer_address }})"
+  vars:
+    wireguard_peer_address: "{{ hostvars[wireguard_peer].wireguard_addresses[0].split('/')[0] }}"
+  changed_when: false
+  when: not ansible_check_mode
