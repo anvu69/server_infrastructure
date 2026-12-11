@@ -203,6 +203,17 @@ betterstack_collector_tag: "1.2.5"
 # meilisearch_max_indexing_memory: 1Gb
 # meilisearch_max_indexing_threads: 2
 
+# Manticore Search; enable manticore in the host's vault_services.
+# manticore_admin_password: "{{ vault_manticore_admin_password }}"
+# manticore_admin_user: admin
+# manticore_tag: "32.1.3"
+# manticore_data_dir: /data/manticore
+# manticore_compose_dir: /docker/manticore
+# manticore_network: "{{ cloudflared_tunnel_network | default('patroni_tunnel') }}"
+# manticore_mem_limit: 4g
+# manticore_uid: 999
+# manticore_gid: 999
+
 # WireGuard mesh; enable wireguard in each participating host's vault_services.
 wireguard_port: 51820
 # Set unique IPv4 CIDRs in each host's host_vars; the first is the primary address.

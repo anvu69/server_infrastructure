@@ -1,0 +1,44 @@
+---
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  manticore:
+    image: manticoresearch/manticore:${MANTICORE_TAG:?}
+    container_name: manticore
+    restart: unless-stopped
+    logging: *default-logging
+    # The root entrypoint tries to chown the read-only config mount.
+    user: manticore
+    command: ["searchd", "--config", "/etc/manticoresearch/manticore.conf", "--nodetach"]
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+      nproc: 65535
+    volumes:
+      - ${MANTICORE_DATA_DIR:?}:/var/lib/manticore
+      - ./manticore.conf:/etc/manticoresearch/manticore.conf:ro
+    mem_limit: ${MANTICORE_MEM_LIMIT:?}
+    # Same as mem_limit: keep indexing from pushing into host swap.
+    memswap_limit: ${MANTICORE_MEM_LIMIT:?}
+    networks:
+      - tunnel
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget --no-proxy -S -O /dev/null --tries=1 --max-redirect=0 http://127.0.0.1:9308/ 2>&1
+          | awk '$$1 ~ /^HTTP\// { status = $$2 } END { exit (status != 200 && status != 401) }'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  tunnel:
+    external: true
+    name: ${MANTICORE_NETWORK:?}
