@@ -1,0 +1,129 @@
+---
+- name: Require a Manticore admin password
+  ansible.builtin.fail:
+    msg: Set manticore_admin_password to a single-line, non-placeholder value of at least 24 characters via vault_manticore_admin_password.
+  vars:
+    manticore_admin_password_normalized: "{{ manticore_admin_password | default('', true) | string | trim }}"
+  when: >-
+    (manticore_admin_password_normalized | length) < 24
+    or manticore_admin_password_normalized is match('^<.*>$')
+    or manticore_admin_password is search('[\r\n]')
+
+- name: Require a single-line Manticore admin username
+  ansible.builtin.fail:
+    msg: Set manticore_admin_user to a non-empty, single-line username or omit it to use admin.
+  vars:
+    manticore_admin_user_value: "{{ manticore_admin_user | default('admin') | string }}"
+  when: >-
+    not (manticore_admin_user_value | trim)
+    or manticore_admin_user_value is search('[\r\n]')
+
+- name: Require a pinned Manticore image tag
+  ansible.builtin.fail:
+    msg: Set manticore_tag to a pinned image tag, such as 32.1.3.
+  when: not (manticore_tag | default('', true) | string | trim)
+
+- name: Create the Manticore data directory
+  ansible.builtin.file:
+    path: "{{ manticore_data_dir | default('/data/manticore') }}"
+    state: directory
+    owner: "{{ manticore_uid | default(999) }}"
+    group: "{{ manticore_gid | default(999) }}"
+    mode: "0750"
+
+- name: Create the Manticore deployment directory
+  ansible.builtin.file:
+    path: "{{ manticore_compose_dir | default('/docker/manticore') }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the Manticore Compose file
+  ansible.builtin.copy:
+    src: ./docker/manticore/docker-compose.yml
+    dest: "{{ manticore_compose_dir | default('/docker/manticore') }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Render the Manticore environment
+  ansible.builtin.template:
+    src: templates/manticore/env.j2
+    dest: "{{ manticore_compose_dir | default('/docker/manticore') }}/.env"
+    mode: "0600"
+  no_log: true
+
+- name: Render the Manticore configuration
+  ansible.builtin.template:
+    src: templates/manticore/manticore.conf.j2
+    dest: "{{ manticore_compose_dir | default('/docker/manticore') }}/manticore.conf"
+    mode: "0644"
+  register: manticore_config
+
+- name: Pull the pinned Manticore image
+  ansible.builtin.command:
+    cmd: docker compose -p manticore pull
+    chdir: "{{ manticore_compose_dir | default('/docker/manticore') }}"
+  changed_when: false
+
+- name: Start Manticore and wait for it to be healthy
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --progress plain -p manticore up -d --no-build --wait --wait-timeout 120
+      {{ '--force-recreate' if manticore_config.changed else '' }}
+    chdir: "{{ manticore_compose_dir | default('/docker/manticore') }}"
+  register: manticore_compose_up
+  changed_when: >-
+    (manticore_compose_up.stdout ~ '\n' ~ manticore_compose_up.stderr)
+    is search('(?m)^\s*Container manticore\s+(Created|Recreated|Started)\s*$')
+
+- name: Bootstrap the Manticore admin if needed
+  no_log: true
+  block:
+    - name: Check for the Manticore authentication store
+      ansible.builtin.stat:
+        path: "{{ manticore_data_dir | default('/data/manticore') }}/auth.json"
+        get_checksum: false
+      register: manticore_auth_stat
+
+    - name: Read the Manticore authentication store
+      ansible.builtin.slurp:
+        src: "{{ manticore_data_dir | default('/data/manticore') }}/auth.json"
+      register: manticore_auth_json
+      when: manticore_auth_stat.stat.exists
+
+    - name: Create the first Manticore admin
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -i
+          - manticore
+          - searchd
+          - --config
+          - /etc/manticoresearch/manticore.conf
+          - --auth-non-interactive
+        stdin: |-
+          {{ manticore_admin_user | default('admin') }}
+          {{ manticore_admin_password }}
+          {{ manticore_admin_password }}
+      when: >-
+        not ((manticore_auth_json.content | default('') | b64decode | trim
+        | default('{}', true) | from_json).get('users', []))
+
+- name: Verify the Manticore admin login
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - MYSQL_PWD
+      - manticore
+      - mysql
+      - -h127.0.0.1
+      - -P9306
+      - -u
+      - "{{ manticore_admin_user | default('admin') }}"
+      - -e
+      - SHOW STATUS
+  environment:
+    MYSQL_PWD: "{{ manticore_admin_password }}"
+  no_log: true
+  changed_when: false

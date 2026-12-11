@@ -1,0 +1,10 @@
+# Managed by Ansible (install-manticore.yml)
+searchd {
+    listen = 127.0.0.1:9312
+    listen = 9306:mysql
+    listen = 9308:http
+    pid_file = /run/manticore/searchd.pid
+    data_dir = /var/lib/manticore
+    auth = 1
+    telemetry = 0
+}
