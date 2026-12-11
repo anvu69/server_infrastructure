@@ -24,6 +24,10 @@ redeploy to bootstrap the admin, then recreate any app users and tokens.
    and see the [upstream authentication manual](https://manual.manticoresearch.com/Security/Authentication_and_authorization)
    for SQL and HTTP examples.
 
+Docker marks the container healthy when `127.0.0.1:9308` accepts a TCP connection.
+The probe sends no HTTP request, so it does not check HTTP responses or
+authentication.
+
 | Ansible variable | Value |
 | --- | --- |
 | `manticore_admin_password` | Required; reference `vault_manticore_admin_password`. Single line, at least 24 characters, and not a placeholder. |

@@ -28,11 +28,8 @@ services:
     networks:
       - tunnel
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          wget --no-proxy -S -O /dev/null --tries=1 --max-redirect=0 http://127.0.0.1:9308/ 2>&1
-          | awk '$$1 ~ /^HTTP\// { status = $$2 } END { exit (status != 200 && status != 401) }'
+      # Check the HTTP port without sending a request that triggers authentication.
+      test: ["CMD", "bash", "-c", "true </dev/tcp/127.0.0.1/9308"]
       interval: 30s
       timeout: 5s
       retries: 3
