@@ -85,6 +85,39 @@ By default, the runtime files are under `/docker/patroni/runtime` and
 PgBouncer is published on `127.0.0.1:26432`. Keep the PostgreSQL and etcd data
 directories on fast local storage.
 
+## Mã hoá repo pgBackRest
+
+pgBackRest can encrypt the repository with `aes-256-cbc`. Hosts that do not set
+`patroni_pgbackrest_repo_cipher_pass` (or set it empty) keep the unencrypted
+config unchanged. The cipher applies only to a **new** repository, so enable it
+together with a new `patroni_pgbackrest_repo_path`.
+
+1. Generate a long random passphrase straight into Ansible Vault, for example
+   with `openssl rand -base64 48`, and keep one more copy outside the controller.
+   Losing the passphrase means losing every backup in that repository.
+2. In the same change, set `patroni_pgbackrest_repo_cipher_pass:
+   "{{ vault_patroni_pgbackrest_repo_cipher_pass }}"` and point
+   `patroni_pgbackrest_repo_path` at a new path. Set
+   `patroni_pgbackrest_repo_cipher_type` only to override `aes-256-cbc`.
+3. Render the config:
+
+   ```sh
+   ansible-playbook -i inventories/prod install-patroni-pgbackrest.yml -l <host>
+   ```
+
+   Do not run this playbook with `--diff`; it would print the passphrase.
+4. Immediately on the Docker host, run `stanza-create` and `check` for `coord`,
+   `worker1` and `worker2`, then a full backup, as in step 6 of
+   [Host mới](#host-mới). WAL archiving fails until `stanza-create` finishes.
+5. `apply-archive-config` is not needed: `archive_command` does not change.
+
+To restore from the old unencrypted repository after the switch, override the
+repository on the command line:
+
+```sh
+pgbackrest --repo1-path=<old path> --repo1-cipher-type=none ...
+```
+
 ## Multi-host
 
 The [example inventory](../../inventories/example/README.md#multi-host-patroni-example)

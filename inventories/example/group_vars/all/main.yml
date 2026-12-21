@@ -167,6 +167,9 @@ patroni_pgbackrest_repo_s3_key_secret: "{{ vault_patroni_pgbackrest_repo_s3_key_
 patroni_pgbackrest_repo_s3_uri_style: path
 patroni_pgbackrest_repo_s3_verify_tls: true
 patroni_pgbackrest_repo_path: /patroni-citus
+# Optional repo encryption; only for a new repo, so change patroni_pgbackrest_repo_path in the same step.
+# patroni_pgbackrest_repo_cipher_pass: "{{ vault_patroni_pgbackrest_repo_cipher_pass }}"
+# patroni_pgbackrest_repo_cipher_type: aes-256-cbc
 patroni_pgbackrest_repo_bundle: true
 patroni_pgbackrest_repo_block: true
 patroni_pgbackrest_io_timeout: 300
