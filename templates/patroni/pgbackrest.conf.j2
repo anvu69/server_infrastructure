@@ -2,6 +2,11 @@
 repo1-type={{ patroni_pgbackrest_repo_type | default('s3') }}
 repo1-path={{ patroni_pgbackrest_repo_path | default('/patroni-citus') }}
 repo1-retention-full={{ patroni_pgbackrest_retention_full | default(7) }}
+{% if patroni_pgbackrest_repo_cipher_pass is defined and patroni_pgbackrest_repo_cipher_pass | length > 0 %}
+# Cipher applies only to a new repo (new repo1-path, new stanza-create). Losing the pass means losing the backups.
+repo1-cipher-type={{ patroni_pgbackrest_repo_cipher_type | default('aes-256-cbc') }}
+repo1-cipher-pass={{ patroni_pgbackrest_repo_cipher_pass }}
+{% endif %}
 process-max={{ patroni_pgbackrest_process_max | default(4) }}
 start-fast={{ 'y' if (patroni_pgbackrest_start_fast | default(true) | bool) else 'n' }}
 compress-type={{ patroni_pgbackrest_compress_type | default('zst') }}
