@@ -1,0 +1,22 @@
+{
+  "derpMap": {
+    "Regions": {
+      "{{ derper_region_id | default(900) }}": {
+        "RegionID": {{ derper_region_id | default(900) }},
+        "RegionCode": "{{ derper_region_code | default('vps') }}",
+        "RegionName": "{{ derper_region_name | default('Self-hosted VPS') }}",
+        "Nodes": [
+          {
+            "Name": "{{ derper_region_id | default(900) }}a",
+            "RegionID": {{ derper_region_id | default(900) }},
+            "HostName": "{{ derper_hostname | default(ansible_host) }}",
+            "IPv4": "{{ derper_hostname | default(ansible_host) }}",
+            "DERPPort": {{ derper_port | default(8443) }},
+            "STUNPort": {{ derper_stun_port | default(3478) }},
+            "CertName": "sha256-raw:{{ derper_cert_sha256 }}"
+          }
+        ]
+      }
+    }
+  }
+}

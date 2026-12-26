@@ -1,0 +1,125 @@
+---
+- name: Require an IPv4 address as the DERP hostname
+  ansible.builtin.fail:
+    msg: >-
+      Set derper_hostname (defaults to ansible_host) to the public IPv4 address;
+      derper only creates its self-signed certificate for an IP hostname.
+  when: not ((derper_hostname | default(ansible_host) | string) is match('^\d{1,3}(\.\d{1,3}){3}$'))
+
+- name: Read the local tailscaled state
+  ansible.builtin.command: tailscale status --json --peers=false
+  register: derper_tailscale_status
+  changed_when: false
+  failed_when: false
+
+- name: Require a logged-in tailscaled for -verify-clients
+  ansible.builtin.fail:
+    msg: >-
+      tailscaled on this host is not logged in (BackendState is not Running).
+      Run `tailscale up` on the host, disable key expiry for the node in the
+      admin console, then rerun this playbook.
+  when: >-
+    derper_tailscale_status.rc != 0
+    or (derper_tailscale_status.stdout | from_json).BackendState != 'Running'
+
+- name: Create the derper data directory
+  ansible.builtin.file:
+    path: "{{ derper_data_dir | default('/data/derper') }}"
+    state: directory
+    owner: "{{ derper_uid | default(10001) }}"
+    group: "{{ derper_uid | default(10001) }}"
+    mode: "0700"
+
+- name: Create the derper deployment directory
+  ansible.builtin.file:
+    path: "{{ derper_compose_dir | default('/docker/derper') }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the derper build and Compose files
+  ansible.builtin.copy:
+    src: "./docker/derper/{{ item }}"
+    dest: "{{ derper_compose_dir | default('/docker/derper') }}/{{ item }}"
+    mode: "0644"
+  loop: [Dockerfile, docker-compose.yml]
+
+- name: Render the derper environment
+  ansible.builtin.template:
+    src: templates/derper/env.j2
+    dest: "{{ derper_compose_dir | default('/docker/derper') }}/.env"
+    mode: "0600"
+
+- name: Check whether firewalld is running
+  ansible.builtin.command: systemctl is-active firewalld.service
+  register: derper_firewalld
+  changed_when: false
+  failed_when: derper_firewalld.rc not in [0, 3, 4]
+
+- name: Allow DERP HTTPS and STUN in firewalld without reloading
+  ansible.builtin.shell: |
+    set -euo pipefail
+    default_zone=$(firewall-cmd --get-default-zone)
+    for scope in "" --permanent; do
+      for port in "$DERP_PORT/tcp" "$STUN_PORT/udp"; do
+        if firewall-cmd $scope --zone="$default_zone" --query-port="$port" >/dev/null; then
+          continue
+        else
+          rc=$?
+        fi
+        [[ $rc -eq 1 ]] || exit "$rc"
+        firewall-cmd $scope --zone="$default_zone" --add-port="$port" >/dev/null
+        printf 'changed\n'
+      done
+    done
+  args:
+    executable: /bin/bash
+  environment:
+    DERP_PORT: "{{ derper_port | default(8443) }}"
+    STUN_PORT: "{{ derper_stun_port | default(3478) }}"
+  when: derper_firewalld.rc == 0
+  register: derper_firewall_update
+  changed_when: "'changed' in derper_firewall_update.stdout_lines"
+
+- name: Build derper from the pinned Tailscale source
+  ansible.builtin.command:
+    cmd: docker compose --progress plain -p derper build
+    chdir: "{{ derper_compose_dir | default('/docker/derper') }}"
+  changed_when: false
+
+- name: Start derper and wait for it to be healthy
+  ansible.builtin.command:
+    cmd: docker compose --progress plain -p derper up -d --no-build --wait --wait-timeout 120
+    chdir: "{{ derper_compose_dir | default('/docker/derper') }}"
+  register: derper_compose_up
+  changed_when: >-
+    (derper_compose_up.stdout ~ '\n' ~ derper_compose_up.stderr)
+    is search('(?m)^\s*Container derper\s+(Created|Recreated|Started)\s*$')
+
+- name: Fingerprint the self-signed derper certificate
+  ansible.builtin.shell: |
+    set -euo pipefail
+    openssl x509 -in "$CERT" -outform DER | sha256sum | cut -d' ' -f1
+  args:
+    executable: /bin/bash
+  environment:
+    CERT: "{{ derper_data_dir | default('/data/derper') }}/certs/{{ derper_hostname | default(ansible_host) }}.crt"
+  register: derper_cert_fingerprint
+  changed_when: false
+
+- name: Render the derpMap for the tailnet policy file
+  ansible.builtin.template:
+    src: templates/derper/derpmap.json.j2
+    dest: "{{ derper_compose_dir | default('/docker/derper') }}/derpmap.json"
+    mode: "0644"
+  vars:
+    derper_cert_sha256: "{{ derper_cert_fingerprint.stdout | trim }}"
+  register: derper_derpmap
+
+- name: Read the rendered derpMap
+  ansible.builtin.slurp:
+    src: "{{ derper_derpmap.dest }}"
+  register: derper_derpmap_content
+
+- name: Show the derpMap to paste into the tailnet policy file
+  ansible.builtin.debug:
+    msg: "{{ derper_derpmap_content.content | b64decode | from_json }}"
