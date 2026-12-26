@@ -1,0 +1,58 @@
+---
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  derper:
+    build:
+      context: .
+      args:
+        DERPER_VERSION: ${DERPER_VERSION:?}
+        DERPER_UID: ${DERPER_UID:?}
+    image: local/derper:${DERPER_VERSION:?}
+    container_name: derper
+    restart: unless-stopped
+    logging: *default-logging
+    # Host networking: firewalld rules apply and STUN sees real client addresses.
+    network_mode: host
+    command:
+      - -hostname=${DERPER_HOSTNAME:?}
+      - -a=:${DERPER_PORT:?}
+      - -http-port=-1
+      - -stun-port=${DERPER_STUN_PORT:?}
+      - -certmode=manual
+      - -certdir=/var/lib/derper/certs
+      - -c=/var/lib/derper/derper.key
+      - -verify-clients
+    volumes:
+      # Self-signed cert, its key and the DERP node key stay on the host only.
+      - ${DERPER_DATA_DIR:?}:/var/lib/derper
+      # tailscaled socket for -verify-clients. systemd deletes and recreates
+      # this directory when tailscaled restarts, which would leave the mount
+      # on the old, empty directory; the playbook sets
+      # RuntimeDirectoryPreserve=yes on tailscaled so the directory survives.
+      - /var/run/tailscale:/var/run/tailscale:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: ${DERPER_CPUS:?}
+    mem_limit: ${DERPER_MEM_LIMIT:?}
+    memswap_limit: ${DERPER_MEM_LIMIT:?}
+    pids_limit: 256
+    healthcheck:
+      # Unhealthy unless the host tailscaled is logged in (a logged-out or
+      # expired node makes -verify-clients reject everyone) and /debug/check
+      # (loopback only) passes; that check verifies derper's own node key
+      # through tailscaled, so it fails when the socket is unreachable.
+      test:
+        - CMD-SHELL
+        - >-
+          tailscale status --json --peers=false | grep -q '"BackendState": "Running"'
+          && wget -q -O /dev/null --no-check-certificate https://127.0.0.1:${DERPER_PORT:?}/debug/check
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

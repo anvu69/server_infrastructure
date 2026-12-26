@@ -1,0 +1,13 @@
+---
+- name: Deploy the Tailscale DERP relay
+  hosts: all
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - import_tasks: tasks/common/only-on-service-hosts.yml
+      vars:
+        service: derper
+
+  tasks:
+    - import_tasks: tasks/derper/start.yml

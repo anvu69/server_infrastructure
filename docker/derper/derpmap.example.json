@@ -1,0 +1,22 @@
+{
+  "derpMap": {
+    "Regions": {
+      "900": {
+        "RegionID": 900,
+        "RegionCode": "vps",
+        "RegionName": "Self-hosted VPS",
+        "Nodes": [
+          {
+            "Name": "900a",
+            "RegionID": 900,
+            "HostName": "<VPS_IP>",
+            "IPv4": "<VPS_IP>",
+            "DERPPort": 8443,
+            "STUNPort": 3478,
+            "CertName": "sha256-raw:<CERT_SHA256>"
+          }
+        ]
+      }
+    }
+  }
+}

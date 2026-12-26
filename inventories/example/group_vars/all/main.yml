@@ -217,6 +217,23 @@ betterstack_collector_tag: "1.2.5"
 # manticore_uid: 999
 # manticore_gid: 999
 
+# Tailscale DERP relay; enable derper in the host's vault_services.
+# derper_version: "1.96.2"
+# derper_go_version: "1.26.1"
+# derper_build_cpus: "1"
+# derper_build_mem_limit: 1g
+# derper_hostname: "{{ ansible_host }}"
+# derper_port: 8443
+# derper_stun_port: 3478
+# derper_data_dir: /data/derper
+# derper_compose_dir: /docker/derper
+# derper_uid: 10001
+# derper_cpus: "1.0"
+# derper_mem_limit: 256m
+# derper_region_id: 900
+# derper_region_code: vps
+# derper_region_name: Self-hosted VPS
+
 # WireGuard mesh; enable wireguard in each participating host's vault_services.
 wireguard_port: 51820
 # Set unique IPv4 CIDRs in each host's host_vars; the first is the primary address.
