@@ -90,6 +90,7 @@ guard in a public clone.
 - [Meilisearch](docker/meilisearch/README.md) (optional)
 - [Manticore Search](docker/manticore/README.md) (optional)
 - [Tailscale DERP relay](docker/derper/README.md) (optional)
+- [Open DERP relay for other tailnets](docker/derper-open/README.md) (optional)
 
 ### Install galaxy packages
 

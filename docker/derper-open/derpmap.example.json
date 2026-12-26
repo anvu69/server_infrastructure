@@ -1,0 +1,22 @@
+{
+  "derpMap": {
+    "Regions": {
+      "901": {
+        "RegionID": 901,
+        "RegionCode": "vps2",
+        "RegionName": "Shared VPS relay",
+        "Nodes": [
+          {
+            "Name": "901a",
+            "RegionID": 901,
+            "HostName": "<VPS_IP>",
+            "IPv4": "<VPS_IP>",
+            "DERPPort": 8444,
+            "STUNPort": 3479,
+            "CertName": "sha256-raw:<CERT_SHA256>"
+          }
+        ]
+      }
+    }
+  }
+}

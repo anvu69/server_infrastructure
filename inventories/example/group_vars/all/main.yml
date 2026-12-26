@@ -234,6 +234,19 @@ betterstack_collector_tag: "1.2.5"
 # derper_region_code: vps
 # derper_region_name: Self-hosted VPS
 
+# Open DERP relay for other tailnets (no -verify-clients); enable derper-open
+# in the host's vault_services.
+# derper_open_version: "1.96.2"
+# derper_open_port: 8444
+# derper_open_stun_port: 3479
+# derper_open_uid: 10002
+# derper_open_cpus: "0.5"
+# derper_open_mem_limit: 256m
+# derper_open_new_conn_limit: 30/m
+# derper_open_nofile: 512
+# derper_open_region_id: 901
+# derper_open_region_code: vps2
+
 # WireGuard mesh; enable wireguard in each participating host's vault_services.
 wireguard_port: 51820
 # Set unique IPv4 CIDRs in each host's host_vars; the first is the primary address.
