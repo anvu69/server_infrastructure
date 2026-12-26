@@ -242,8 +242,7 @@ betterstack_collector_tag: "1.2.5"
 # derper_open_uid: 10002
 # derper_open_cpus: "0.5"
 # derper_open_mem_limit: 256m
-# derper_open_accept_limit: 2
-# derper_open_accept_burst: 10
+# derper_open_new_conn_limit: 30/m
 # derper_open_nofile: 512
 # derper_open_region_id: 901
 # derper_open_region_code: vps2

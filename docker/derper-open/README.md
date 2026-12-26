@@ -15,12 +15,12 @@ the damage; they do not prevent use:
 
 | Guard | Default |
 | --- | --- |
-| CPU | `0.5` of one core (`derper_open_cpus`), which also caps throughput |
+| CPU | `0.5` of one core (`derper_open_cpus`) |
 | RAM | `256m`, no swap (`derper_open_mem_limit`) |
-| New connections | 2 per second, burst 10 (`-accept-connection-limit`, `-accept-connection-burst`) |
+| New connections | firewalld rich rule on `8444/tcp` only: at most 30 new connections per minute in total (`derper_open_new_conn_limit`, firewalld `limit value`). Extra attempts are rejected by the firewall; existing connections are not counted, because firewalld accepts established traffic before zone rules. The limit is global, not per source, so a flood can delay legitimate clients' (re)connections but cannot crash derper. derper's own `-accept-connection-limit` is **not** used: in 1.96.2, exceeding it makes derper exit, which an attacker could turn into a crash loop. Only IPv4 is allowed, matching the derpMap. |
 | Concurrent connections | about 500 (`nofile` 512 for the container, `derper_open_nofile`) |
 | Processes | `pids_limit: 128` |
-| Bandwidth | **No limit.** Docker has no network bandwidth cgroup, and shaping with `tc` on the production interface is not worth the risk here. The CPU cap is the practical ceiling. |
+| Bandwidth | **No limit.** Docker has no network bandwidth cgroup, and shaping with `tc` on the production interface is not worth the risk. The CPU cap does not save you: 0.5 core of Go TLS with AES-NI can still relay a few hundred Mbit/s, enough to fill the uplink and the VPS's monthly traffic quota and slow RustDesk (`hbbr`) and database clients. Check `docker stats derper-open` (NET I/O) and the provider's traffic counter, and stop the relay if usage grows unexpectedly. |
 | Isolation | uid `10002` (derper uses `10001`), read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, own data directory `/data/derper-open` with its own certificate and node key |
 
 Do not publish the IP and port. Give the derpMap only to the other tailnet's
@@ -41,11 +41,13 @@ relay, but the other account has to authorize that node in its tailnet.
    [example inventory](../../inventories/example/group_vars/all/main.yml).
 3. Run `ansible-playbook -i <inventory> install-derper-open.yml -l <host>`.
    - The playbook rejects a non-public IP and ports that collide with
-     derper, SSH, HTTP(S), RustDesk or WireGuard.
+     derper (`derper_port`, `derper_stun_port`), SSH, HTTP(S), RustDesk or
+     WireGuard (`wireguard_port`).
    - It compiles derper once per version, in a container capped at 1 CPU
      and 1 GB RAM.
    - It starts the container and waits until it is healthy. Only then does
-     it open `8444/tcp` and `3479/udp` in the default firewalld zone.
+     it allows `8444/tcp` through a rate-limited rich rule and opens
+     `3479/udp` in the default firewalld zone.
    - It writes the derpMap to `/docker/derper-open/derpmap.json` (mode
      `0600`) and prints it with the certificate expiry date.
 
@@ -77,11 +79,15 @@ cd /docker/derper-open && docker compose -p derper-open stop
 ```
 
 The container stays stopped across reboots until you run `up -d` again or
-rerun the playbook. To also block the ports:
+rerun the playbook; rerunning the playbook starts it again, so also remove
+`derper-open` from the host's `vault_services` to keep it off. To block
+the ports as well (runtime only; see Roll back for the permanent rules):
 
 ```shell
 zone=$(firewall-cmd --get-default-zone)
-firewall-cmd --zone="$zone" --remove-port=8444/tcp --remove-port=3479/udp
+rule='rule family="ipv4" port port="8444" protocol="tcp" limit value="30/m" accept'
+firewall-cmd --zone="$zone" --remove-rich-rule="$rule"
+firewall-cmd --zone="$zone" --remove-port=3479/udp
 ```
 
 ## Certificate renewal
@@ -109,8 +115,11 @@ prints the expiry date and warns when it is less than 30 days away.
    ```shell
    cd /docker/derper-open && docker compose -p derper-open down --rmi all
    zone=$(firewall-cmd --get-default-zone)
-   firewall-cmd --zone="$zone" --remove-port=8444/tcp --remove-port=3479/udp
-   firewall-cmd --permanent --zone="$zone" --remove-port=8444/tcp --remove-port=3479/udp
+   rule='rule family="ipv4" port port="8444" protocol="tcp" limit value="30/m" accept'
+   firewall-cmd --zone="$zone" --remove-rich-rule="$rule"
+   firewall-cmd --zone="$zone" --remove-port=3479/udp
+   firewall-cmd --permanent --zone="$zone" --remove-rich-rule="$rule"
+   firewall-cmd --permanent --zone="$zone" --remove-port=3479/udp
    ```
 
 3. Remove `derper-open` from the host's `vault_services`.
@@ -127,6 +136,6 @@ prints the expiry date and warns when it is less than 30 days away.
 | `derper_open_data_dir`, `derper_open_compose_dir` | Default `/data/derper-open` and `/docker/derper-open`. |
 | `derper_open_uid` | Default `10002`. |
 | `derper_open_cpus`, `derper_open_mem_limit` | Default `0.5` and `256m`. |
-| `derper_open_accept_limit`, `derper_open_accept_burst` | New connections per second and burst, default `2` and `10`. |
+| `derper_open_new_conn_limit` | firewalld limit for new HTTPS connections, default `30/m`. If you change it, use the same value in the rule strings above. |
 | `derper_open_nofile` | Open file limit, roughly the concurrent connection cap, default `512`. |
 | `derper_open_region_id`, `derper_open_region_code`, `derper_open_region_name` | Default `901`, `vps2`, `Shared VPS relay`. |

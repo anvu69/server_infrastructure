@@ -29,8 +29,8 @@
       derper_open_port {{ derper_open_port | default(8444) }} or derper_open_stun_port
       {{ derper_open_stun_port | default(3479) }} collides with a reserved port.
   vars:
-    derper_open_reserved_tcp: [22, 80, 443, 8443, 21115, 21116, 21117, 21118, 21119]
-    derper_open_reserved_udp: [3478, 21116, 51820]
+    derper_open_reserved_tcp: "{{ [22, 80, 443, 8443, 21115, 21116, 21117, 21118, 21119, derper_port | default(8443) | int] }}"
+    derper_open_reserved_udp: "{{ [3478, 21116, 51820, derper_stun_port | default(3478) | int, wireguard_port | default(51820) | int] }}"
   when: >-
     (derper_open_port | default(8444) | int) in derper_open_reserved_tcp
     or (derper_open_stun_port | default(3479) | int) in derper_open_reserved_udp
@@ -134,27 +134,38 @@
   failed_when: derper_open_firewalld.rc not in [0, 3, 4]
 
 # Opened only after derper-open is healthy, so a failed start leaves no open port.
-- name: Allow derper-open HTTPS and STUN in firewalld without reloading
+# HTTPS is allowed by a rich rule with a global limit on NEW connections:
+# firewalld accepts established traffic before zone rules, so the limit only
+# applies to connection attempts, and attempts above it are rejected by the
+# zone instead of reaching derper. STUN is a plain UDP port.
+- name: Allow derper-open HTTPS (rate-limited) and STUN in firewalld without reloading
   ansible.builtin.shell: |
     set -euo pipefail
     default_zone=$(firewall-cmd --get-default-zone)
-    for scope in "" --permanent; do
-      for port in "$DERP_PORT/tcp" "$STUN_PORT/udp"; do
-        if firewall-cmd $scope --zone="$default_zone" --query-port="$port" >/dev/null; then
-          continue
-        else
-          rc=$?
-        fi
-        [[ $rc -eq 1 ]] || exit "$rc"
-        firewall-cmd $scope --zone="$default_zone" --add-port="$port" >/dev/null
-        printf 'changed\n'
-      done
+    rule="rule family=\"ipv4\" port port=\"$DERP_PORT\" protocol=\"tcp\" limit value=\"$NEW_CONN_LIMIT\" accept"
+    ensure() {
+      local rc
+      if firewall-cmd "${scope[@]}" --zone="$default_zone" "$1" >/dev/null; then
+        return 0
+      else
+        rc=$?
+      fi
+      [[ $rc -eq 1 ]] || exit "$rc"
+      firewall-cmd "${scope[@]}" --zone="$default_zone" "$2" >/dev/null
+      printf 'changed\n'
+    }
+    for mode in runtime permanent; do
+      scope=()
+      [[ $mode == runtime ]] || scope=(--permanent)
+      ensure "--query-rich-rule=$rule" "--add-rich-rule=$rule"
+      ensure "--query-port=$STUN_PORT/udp" "--add-port=$STUN_PORT/udp"
     done
   args:
     executable: /bin/bash
   environment:
     DERP_PORT: "{{ derper_open_port | default(8444) }}"
     STUN_PORT: "{{ derper_open_stun_port | default(3479) }}"
+    NEW_CONN_LIMIT: "{{ derper_open_new_conn_limit | default('30/m') }}"
   when: derper_open_firewalld.rc == 0
   register: derper_open_firewall_update
   changed_when: "'changed' in derper_open_firewall_update.stdout_lines"
