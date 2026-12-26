@@ -17,7 +17,7 @@ the damage; they do not prevent use:
 | --- | --- |
 | CPU | `0.5` of one core (`derper_open_cpus`) |
 | RAM | `256m`, no swap (`derper_open_mem_limit`) |
-| New connections | firewalld rich rule on `8444/tcp` only: at most 30 new connections per minute in total (`derper_open_new_conn_limit`, firewalld `limit value`). Extra attempts are rejected by the firewall; existing connections are not counted, because firewalld accepts established traffic before zone rules. The limit is global, not per source, and counts every new SYN (retransmits too, no handshake needed). About one spoofed SYN every 2 seconds keeps the quota empty, which blocks **all** new and reconnecting clients for as long as it lasts, very cheaply. Existing connections keep working, derper does not crash, and clients fall back to other DERP regions. If that happens, stop the relay (see [Stop quickly](#stop-quickly)) or raise the limit. derper's own `-accept-connection-limit` is **not** used: in 1.96.2, exceeding it makes derper exit, which an attacker could turn into a crash loop. Only IPv4 is allowed, matching the derpMap. |
+| New connections | firewalld rich rule on `8444/tcp` only: at most 30 new connections per minute in total (`derper_open_new_conn_limit`, firewalld `limit value`). Extra attempts are rejected by the firewall; existing connections are not counted, because firewalld accepts established traffic before zone rules. The limit is global, not per source, and counts every new SYN (retransmits too, no handshake needed). About one spoofed SYN every 2 seconds keeps the quota empty, which blocks **all** new and reconnecting clients for as long as it lasts, very cheaply. Existing connections keep working, derper does not crash, and clients fall back to other DERP regions. If that happens, stop the relay (see [Stop quickly](#stop-quickly)) or raise the limit. derper's own `-accept-connection-limit` is **not** used: in 1.96.2, exceeding it makes derper exit, which an attacker could turn into a crash loop. Only IPv4 is allowed, matching the derpMap. The limit needs a default zone that rejects unmatched traffic; the playbook refuses a zone with target `ACCEPT`. |
 | Concurrent connections | about 500 (`nofile` 512 for the container, `derper_open_nofile`) |
 | Processes | `pids_limit: 128` |
 | Bandwidth | **No limit.** Docker has no network bandwidth cgroup, and shaping with `tc` on the production interface is not worth the risk. The CPU cap does not save you: 0.5 core of Go TLS with AES-NI can still relay a few hundred Mbit/s, enough to fill the uplink and the VPS's monthly traffic quota and slow RustDesk (`hbbr`) and database clients. Check `docker stats derper-open` (NET I/O) and the provider's traffic counter, and stop the relay if usage grows unexpectedly. |
@@ -96,6 +96,9 @@ rule=$(sed -n 1p /docker/derper-open/firewall.state)
 firewall-cmd --zone="$zone" --remove-rich-rule="$rule"
 firewall-cmd --zone="$zone" --remove-port="$(sed -n 2p /docker/derper-open/firewall.state)"
 ```
+
+`/docker/derper-open/firewall.state` exists only after a playbook run that
+reached the firewall step; without it, nothing was opened.
 
 ## Certificate renewal
 

@@ -35,6 +35,13 @@
     (derper_open_port | default(8444) | int) in derper_open_reserved_tcp
     or (derper_open_stun_port | default(3479) | int) in derper_open_reserved_udp
 
+- name: Validate the new-connection limit before touching firewalld
+  ansible.builtin.fail:
+    msg: >-
+      derper_open_new_conn_limit is {{ derper_open_new_conn_limit | default('30/m') }}.
+      Use <1-9999>/<s|m|h|d>, for example 30/m.
+  when: not (derper_open_new_conn_limit | default('30/m') | string is match('^[1-9][0-9]{0,3}/[smhd]$'))
+
 - name: Create the derper-open data directory
   ansible.builtin.file:
     path: "{{ derper_open_data_dir | default('/data/derper-open') }}"
@@ -146,6 +153,10 @@
   ansible.builtin.shell: |
     set -euo pipefail
     default_zone=$(firewall-cmd --get-default-zone)
+    # The limit only works if unmatched new connections are rejected.
+    if [[ $(firewall-cmd --permanent --zone="$default_zone" --get-target) == ACCEPT ]]; then
+      echo "zone $default_zone has target ACCEPT; the rate limit would not apply" >&2; exit 2
+    fi
     rule="rule family=\"ipv4\" port port=\"$DERP_PORT\" protocol=\"tcp\" limit value=\"$NEW_CONN_LIMIT\" accept"
     stun="$STUN_PORT/udp"
     old_rule=""; old_stun=""
