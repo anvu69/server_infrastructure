@@ -11,7 +11,6 @@ services:
       context: .
       args:
         DERPER_VERSION: ${DERPER_VERSION:?}
-        DERPER_GO_VERSION: ${DERPER_GO_VERSION:?}
         DERPER_UID: ${DERPER_UID:?}
     image: local/derper:${DERPER_VERSION:?}
     container_name: derper
@@ -31,7 +30,10 @@ services:
     volumes:
       # Self-signed cert, its key and the DERP node key stay on the host only.
       - ${DERPER_DATA_DIR:?}:/var/lib/derper
-      # The directory, not the socket file, so a tailscaled restart is picked up.
+      # tailscaled socket for -verify-clients. systemd deletes and recreates
+      # this directory when tailscaled restarts, which would leave the mount
+      # on the old, empty directory; the playbook sets
+      # RuntimeDirectoryPreserve=yes on tailscaled so the directory survives.
       - /var/run/tailscale:/var/run/tailscale:ro
     read_only: true
     cap_drop: [ALL]
@@ -41,7 +43,10 @@ services:
     memswap_limit: ${DERPER_MEM_LIMIT:?}
     pids_limit: 256
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--no-check-certificate", "https://127.0.0.1:${DERPER_PORT:?}/derp/probe"]
+      # /debug/check (loopback only) runs derper's consistency check, which
+      # includes verifying its own node key through the local tailscaled, so
+      # the container turns unhealthy when clients cannot be verified.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--no-check-certificate", "https://127.0.0.1:${DERPER_PORT:?}/debug/check"]
       interval: 30s
       timeout: 5s
       retries: 3

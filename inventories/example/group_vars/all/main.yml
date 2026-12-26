@@ -220,6 +220,8 @@ betterstack_collector_tag: "1.2.5"
 # Tailscale DERP relay; enable derper in the host's vault_services.
 # derper_version: "1.96.2"
 # derper_go_version: "1.26.1"
+# derper_build_cpus: "1"
+# derper_build_mem_limit: 1g
 # derper_hostname: "{{ ansible_host }}"
 # derper_port: 8443
 # derper_stun_port: 3478
