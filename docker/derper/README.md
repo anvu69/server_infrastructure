@@ -3,14 +3,18 @@
 A private DERP relay (`derper`) so tailnet devices that cannot connect
 directly, such as a phone on mobile data, relay through a nearby server
 instead of Tailscale's shared relays. derper is compiled on the host from
-Tailscale's own source (`go install tailscale.com/cmd/derper@v<version>`)
-in a `golang` container capped at 1 CPU and 1 GB RAM, then copied into a
-small Alpine runtime image. No third-party derper image is used.
+Tailscale's own source (`go install tailscale.com/cmd/derper@v<version>`,
+plus the `tailscale` CLI for the healthcheck) in a `golang` container
+capped at 1 CPU and 1 GB RAM with a 15-minute timeout, then copied into a
+small Alpine runtime image. No third-party derper image is used. A failed
+or timed-out compile removes its container and partial binaries.
 
 - HTTPS on `8443/tcp` (ports 80 and 443 are left to the existing proxy),
   STUN on `3478/udp`, host networking so firewalld rules apply and STUN
   sees real client addresses.
-- The hostname is the server's public IPv4 address. derper then creates a
+- The hostname is the server's public IPv4 address; the playbook rejects
+  private, CGNAT/Tailscale (`100.64.0.0/10`), loopback, link-local,
+  documentation and multicast addresses. derper then creates a
   self-signed certificate on first start, and clients pin it through
   `CertName: "sha256-raw:<fingerprint>"` in the derpMap.
 - `-verify-clients` is always on. derper asks the host's own `tailscaled`
@@ -24,9 +28,14 @@ small Alpine runtime image. No third-party derper image is used.
   and reloads systemd without restarting `tailscaled`. Without it systemd
   deletes `/run/tailscale` when `tailscaled` stops, and the container keeps
   the old, empty directory after `tailscaled` comes back.
-- The healthcheck calls `/debug/check` on loopback, which verifies derper's
-  own node key through `tailscaled`. The container turns unhealthy when
-  clients cannot be verified, and the deploy fails instead of opening ports.
+- The healthcheck requires `tailscale status` to report `BackendState`
+  `Running` (it is not when the node is logged out or its key expired) and
+  `/debug/check` on loopback to pass, which verifies derper's own node key
+  through `tailscaled`. The container turns unhealthy when clients cannot
+  be verified, and the deploy fails instead of opening ports.
+- `/debug/` (pprof, expvars) answers loopback and Tailscale IPs, by
+  derper's design. Every peer that can reach the host over the tailnet can
+  read it; it is not reachable from the Internet.
 - Runs as uid `10001`, read-only root filesystem, no capabilities,
   `restart: unless-stopped`, capped at 1 CPU and 256 MB RAM without swap.
 - The certificate, its key and the DERP node key live only in
@@ -52,6 +61,11 @@ getenforce
 - The public interface is in the default firewalld zone, because the
   playbook opens the ports there.
 - There is about 1 GB of free RAM for the one-off compile.
+- `getenforce`: with SELinux `Enforcing`, check that Docker does not run
+  with `--selinux-enabled` (`docker info --format '{{.SecurityOptions}}'`
+  has no `selinux`). If it does, containers cannot use the tailscaled
+  socket mount without relabelling; the deploy then stops at the
+  healthcheck before any port is opened.
 
 ## Deploy
 
@@ -93,6 +107,22 @@ lists the `vps` region with its latency, and `tailscale ping <peer>`
 shows `via DERP(vps)` while no direct path exists. A node outside the
 tailnet must be rejected.
 
+## Monitoring
+
+`restart: unless-stopped` does not act on health, and STUN keeps
+answering while the container is unhealthy, so clients can still pick the
+`vps` region and then be refused. Alert on the `derper` container's
+health in the monitoring the host already reports to (Beszel agent or
+Better Stack collector), or check it by hand:
+
+```shell
+docker inspect -f '{{.State.Health.Status}}' derper
+docker inspect -f '{{json .State.Health.Log}}' derper   # last probe output
+```
+
+If it is unhealthy, log the host's `tailscaled` back in, or remove the
+`derpMap` from the tailnet policy file until it is fixed.
+
 ## Certificate renewal
 
 The self-signed certificate is valid for one year, and clients reject it
@@ -122,7 +152,8 @@ same release and rerun the playbook. It compiles the new version into
 2. On the host:
 
    ```shell
-   cd /docker/derper && docker compose -p derper down --rmi local
+   cd /docker/derper && docker compose -p derper down --rmi all
+   docker image rm golang:<go-version>-alpine   # compile image, if unused elsewhere
    zone=$(firewall-cmd --get-default-zone)
    firewall-cmd --zone="$zone" --remove-port=8443/tcp --remove-port=3478/udp
    firewall-cmd --permanent --zone="$zone" --remove-port=8443/tcp --remove-port=3478/udp
@@ -131,7 +162,8 @@ same release and rerun the playbook. It compiles the new version into
    ```
 
 3. Remove `derper` from the host's `vault_services`. Delete `/data/derper`
-   and `/docker/derper` only if the certificate is no longer wanted.
+   and `/docker/derper` only if the certificate is no longer wanted;
+   `/docker/derper/build/` holds one compiled binary set per version.
 
 | Ansible variable | Value |
 | --- | --- |

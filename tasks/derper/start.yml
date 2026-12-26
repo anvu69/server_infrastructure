@@ -1,10 +1,27 @@
 ---
-- name: Require an IPv4 address as the DERP hostname
+- name: Require a public IPv4 address as the DERP hostname
   ansible.builtin.fail:
     msg: >-
-      Set derper_hostname (defaults to ansible_host) to the public IPv4 address;
-      derper only creates its self-signed certificate for an IP hostname.
-  when: not ((derper_hostname | default(ansible_host) | string) is match('^\d{1,3}(\.\d{1,3}){3}$'))
+      derper_hostname (defaults to ansible_host) is {{ derper_ip }}. Set it to
+      the host's public IPv4 address: derper only creates its self-signed
+      certificate for an IP, and clients must reach it from the Internet, so
+      private, CGNAT/Tailscale, loopback, link-local, documentation and
+      multicast ranges are rejected.
+  vars:
+    derper_ip: "{{ derper_hostname | default(ansible_host) | string }}"
+    derper_o: "{{ derper_ip.split('.') | map('int') | list }}"
+  when: >-
+    not (derper_ip is match('^\d{1,3}(\.\d{1,3}){3}$'))
+    or (derper_o | max) > 255
+    or derper_o[0] in [0, 10, 127] or derper_o[0] >= 224
+    or (derper_o[0] == 100 and 64 <= derper_o[1] <= 127)
+    or (derper_o[0] == 169 and derper_o[1] == 254)
+    or (derper_o[0] == 172 and 16 <= derper_o[1] <= 31)
+    or (derper_o[0] == 192 and derper_o[1] == 168)
+    or (derper_o[0] == 192 and derper_o[1] == 0 and derper_o[2] in [0, 2])
+    or (derper_o[0] == 198 and derper_o[1] in [18, 19])
+    or (derper_o[0] == 198 and derper_o[1] == 51 and derper_o[2] == 100)
+    or (derper_o[0] == 203 and derper_o[1] == 0 and derper_o[2] == 113)
 
 - name: Read the local tailscaled state
   ansible.builtin.command: tailscale status --json --peers=false
@@ -72,26 +89,52 @@
     state: directory
     mode: "0755"
 
-- name: Compile derper from the pinned Tailscale source with capped CPU and RAM
-  ansible.builtin.command:
-    argv:
-      - docker
-      - run
-      - --rm
-      - --cpus={{ derper_build_cpus | default('1') }}
-      - --memory={{ derper_build_mem_limit | default('1g') }}
-      - --memory-swap={{ derper_build_mem_limit | default('1g') }}
-      - --env=CGO_ENABLED=0
-      - --env=GOTOOLCHAIN=local
-      - --env=GOFLAGS=-p=1
-      - --env=GOBIN=/out
-      - --volume={{ derper_compose_dir | default('/docker/derper') }}/build/{{ derper_version | default('1.96.2') }}:/out
-      - golang:{{ derper_go_version | default('1.26.1') }}-alpine
-      - go
-      - install
-      - tailscale.com/cmd/derper@v{{ derper_version | default('1.96.2') }}
-    creates: "{{ derper_compose_dir | default('/docker/derper') }}/build/{{ derper_version | default('1.96.2') }}/derper"
-  timeout: 900
+- name: Compile derper and the tailscale CLI from the pinned source with capped CPU and RAM
+  vars:
+    derper_build_dir: "{{ derper_compose_dir | default('/docker/derper') }}/build/{{ derper_version | default('1.96.2') }}"
+  block:
+    - name: Remove a compile container left by an interrupted run
+      ansible.builtin.command: docker rm -f derper-build
+      changed_when: false
+
+    # The tailscale CLI is only used by the healthcheck to read BackendState.
+    - name: Compile derper and tailscale
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --name=derper-build
+          - --cpus={{ derper_build_cpus | default('1') }}
+          - --memory={{ derper_build_mem_limit | default('1g') }}
+          - --memory-swap={{ derper_build_mem_limit | default('1g') }}
+          - --env=CGO_ENABLED=0
+          - --env=GOTOOLCHAIN=local
+          - --env=GOFLAGS=-p=1
+          - --env=GOBIN=/out
+          - --volume={{ derper_build_dir }}:/out
+          - golang:{{ derper_go_version | default('1.26.1') }}-alpine
+          - go
+          - install
+          - tailscale.com/cmd/derper@v{{ derper_version | default('1.96.2') }}
+          - tailscale.com/cmd/tailscale@v{{ derper_version | default('1.96.2') }}
+        creates: "{{ derper_build_dir }}/derper"
+      timeout: 900
+  rescue:
+    - name: Remove partial binaries so the next run compiles again
+      ansible.builtin.file:
+        path: "{{ derper_build_dir }}/{{ item }}"
+        state: absent
+      loop: [derper, tailscale]
+
+    - name: Stop after the failed compile
+      ansible.builtin.fail:
+        msg: Compiling derper failed or timed out; see the previous task.
+  always:
+    # A task timeout kills only the docker client, not the container.
+    - name: Remove the compile container
+      ansible.builtin.command: docker rm -f derper-build
+      changed_when: false
 
 - name: Copy the derper image and Compose files
   ansible.builtin.copy:
@@ -153,6 +196,14 @@
   when: derper_firewalld.rc == 0
   register: derper_firewall_update
   changed_when: "'changed' in derper_firewall_update.stdout_lines"
+
+- name: Warn when firewalld is not running
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: firewalld is not running, so no ports were opened. Allow
+      {{ derper_port | default(8443) }}/tcp and {{ derper_stun_port | default(3478) }}/udp
+      in the host's firewall yourself.
+  when: derper_firewalld.rc != 0
 
 - name: Fingerprint the self-signed derper certificate and read its expiry
   ansible.builtin.shell: |
