@@ -17,7 +17,7 @@ the damage; they do not prevent use:
 | --- | --- |
 | CPU | `0.5` of one core (`derper_open_cpus`) |
 | RAM | `256m`, no swap (`derper_open_mem_limit`) |
-| New connections | firewalld rich rule on `8444/tcp` only: at most 30 new connections per minute in total (`derper_open_new_conn_limit`, firewalld `limit value`). Extra attempts are rejected by the firewall; existing connections are not counted, because firewalld accepts established traffic before zone rules. The limit is global, not per source, so a flood can delay legitimate clients' (re)connections but cannot crash derper. derper's own `-accept-connection-limit` is **not** used: in 1.96.2, exceeding it makes derper exit, which an attacker could turn into a crash loop. Only IPv4 is allowed, matching the derpMap. |
+| New connections | firewalld rich rule on `8444/tcp` only: at most 30 new connections per minute in total (`derper_open_new_conn_limit`, firewalld `limit value`). Extra attempts are rejected by the firewall; existing connections are not counted, because firewalld accepts established traffic before zone rules. The limit is global, not per source, and counts every new SYN (retransmits too, no handshake needed). About one spoofed SYN every 2 seconds keeps the quota empty, which blocks **all** new and reconnecting clients for as long as it lasts, very cheaply. Existing connections keep working, derper does not crash, and clients fall back to other DERP regions. If that happens, stop the relay (see [Stop quickly](#stop-quickly)) or raise the limit. derper's own `-accept-connection-limit` is **not** used: in 1.96.2, exceeding it makes derper exit, which an attacker could turn into a crash loop. Only IPv4 is allowed, matching the derpMap. |
 | Concurrent connections | about 500 (`nofile` 512 for the container, `derper_open_nofile`) |
 | Processes | `pids_limit: 128` |
 | Bandwidth | **No limit.** Docker has no network bandwidth cgroup, and shaping with `tc` on the production interface is not worth the risk. The CPU cap does not save you: 0.5 core of Go TLS with AES-NI can still relay a few hundred Mbit/s, enough to fill the uplink and the VPS's monthly traffic quota and slow RustDesk (`hbbr`) and database clients. Check `docker stats derper-open` (NET I/O) and the provider's traffic counter, and stop the relay if usage grows unexpectedly. |
@@ -34,8 +34,15 @@ relay, but the other account has to authorize that node in its tailnet.
 
 ## Deploy
 
-1. Check on the host that the ports are free:
-   `ss -lntup | grep -E ':(8444|3479)\b'` prints nothing.
+1. Check on the host that the ports are free and that `8444/tcp` is not
+   open as a plain port (that would bypass the rate limit; the playbook
+   also removes it):
+
+   ```shell
+   ss -lntup | grep -E ':(8444|3479)\b'     # prints nothing
+   zone=$(firewall-cmd --get-default-zone)
+   firewall-cmd --zone="$zone" --query-port=8444/tcp; firewall-cmd --permanent --zone="$zone" --query-port=8444/tcp   # both: no
+   ```
 2. Add `derper-open` to the host's `vault_services`. All settings have
    defaults; see the commented `derper_open_*` block in the
    [example inventory](../../inventories/example/group_vars/all/main.yml).
@@ -46,7 +53,7 @@ relay, but the other account has to authorize that node in its tailnet.
    - It compiles derper once per version, in a container capped at 1 CPU
      and 1 GB RAM.
    - It starts the container and waits until it is healthy. Only then does
-     it allows `8444/tcp` through a rate-limited rich rule and opens
+     it allow `8444/tcp` through a rate-limited rich rule and opens
      `3479/udp` in the default firewalld zone.
    - It writes the derpMap to `/docker/derper-open/derpmap.json` (mode
      `0600`) and prints it with the certificate expiry date.
@@ -85,9 +92,9 @@ the ports as well (runtime only; see Roll back for the permanent rules):
 
 ```shell
 zone=$(firewall-cmd --get-default-zone)
-rule='rule family="ipv4" port port="8444" protocol="tcp" limit value="30/m" accept'
+rule=$(sed -n 1p /docker/derper-open/firewall.state)
 firewall-cmd --zone="$zone" --remove-rich-rule="$rule"
-firewall-cmd --zone="$zone" --remove-port=3479/udp
+firewall-cmd --zone="$zone" --remove-port="$(sed -n 2p /docker/derper-open/firewall.state)"
 ```
 
 ## Certificate renewal
@@ -115,11 +122,11 @@ prints the expiry date and warns when it is less than 30 days away.
    ```shell
    cd /docker/derper-open && docker compose -p derper-open down --rmi all
    zone=$(firewall-cmd --get-default-zone)
-   rule='rule family="ipv4" port port="8444" protocol="tcp" limit value="30/m" accept'
+   rule=$(sed -n 1p /docker/derper-open/firewall.state)   # the rule the playbook added
    firewall-cmd --zone="$zone" --remove-rich-rule="$rule"
-   firewall-cmd --zone="$zone" --remove-port=3479/udp
+   firewall-cmd --zone="$zone" --remove-port="$(sed -n 2p /docker/derper-open/firewall.state)"
    firewall-cmd --permanent --zone="$zone" --remove-rich-rule="$rule"
-   firewall-cmd --permanent --zone="$zone" --remove-port=3479/udp
+   firewall-cmd --permanent --zone="$zone" --remove-port="$(sed -n 2p /docker/derper-open/firewall.state)"
    ```
 
 3. Remove `derper-open` from the host's `vault_services`.
@@ -136,6 +143,6 @@ prints the expiry date and warns when it is less than 30 days away.
 | `derper_open_data_dir`, `derper_open_compose_dir` | Default `/data/derper-open` and `/docker/derper-open`. |
 | `derper_open_uid` | Default `10002`. |
 | `derper_open_cpus`, `derper_open_mem_limit` | Default `0.5` and `256m`. |
-| `derper_open_new_conn_limit` | firewalld limit for new HTTPS connections, default `30/m`. If you change it, use the same value in the rule strings above. |
+| `derper_open_new_conn_limit` | firewalld limit for new HTTPS connections, default `30/m`. The playbook records the applied rule and STUN port in `/docker/derper-open/firewall.state`; when the limit or a port changes, it removes the old rule and port before adding the new ones. |
 | `derper_open_nofile` | Open file limit, roughly the concurrent connection cap, default `512`. |
 | `derper_open_region_id`, `derper_open_region_code`, `derper_open_region_name` | Default `901`, `vps2`, `Shared VPS relay`. |

@@ -2,26 +2,26 @@
 - name: Require a public IPv4 address as the DERP hostname
   ansible.builtin.fail:
     msg: >-
-      derper_open_hostname (defaults to ansible_host) is {{ derper_ip }}. Set it to
+      derper_open_hostname (defaults to ansible_host) is {{ derper_open_ip }}. Set it to
       the host's public IPv4 address: derper only creates its self-signed
       certificate for an IP, and clients must reach it from the Internet, so
       private, CGNAT/Tailscale, loopback, link-local, documentation and
       multicast ranges are rejected.
   vars:
-    derper_ip: "{{ derper_open_hostname | default(ansible_host) | string }}"
-    derper_o: "{{ derper_ip.split('.') | map('int') | list }}"
+    derper_open_ip: "{{ derper_open_hostname | default(ansible_host) | string }}"
+    derper_open_o: "{{ derper_open_ip.split('.') | map('int') | list }}"
   when: >-
-    not (derper_ip is match('^\d{1,3}(\.\d{1,3}){3}$'))
-    or (derper_o | max) > 255
-    or derper_o[0] in [0, 10, 127] or derper_o[0] >= 224
-    or (derper_o[0] == 100 and 64 <= derper_o[1] <= 127)
-    or (derper_o[0] == 169 and derper_o[1] == 254)
-    or (derper_o[0] == 172 and 16 <= derper_o[1] <= 31)
-    or (derper_o[0] == 192 and derper_o[1] == 168)
-    or (derper_o[0] == 192 and derper_o[1] == 0 and derper_o[2] in [0, 2])
-    or (derper_o[0] == 198 and derper_o[1] in [18, 19])
-    or (derper_o[0] == 198 and derper_o[1] == 51 and derper_o[2] == 100)
-    or (derper_o[0] == 203 and derper_o[1] == 0 and derper_o[2] == 113)
+    not (derper_open_ip is match('^\d{1,3}(\.\d{1,3}){3}$'))
+    or (derper_open_o | max) > 255
+    or derper_open_o[0] in [0, 10, 127] or derper_open_o[0] >= 224
+    or (derper_open_o[0] == 100 and 64 <= derper_open_o[1] <= 127)
+    or (derper_open_o[0] == 169 and derper_open_o[1] == 254)
+    or (derper_open_o[0] == 172 and 16 <= derper_open_o[1] <= 31)
+    or (derper_open_o[0] == 192 and derper_open_o[1] == 168)
+    or (derper_open_o[0] == 192 and derper_open_o[1] == 0 and derper_open_o[2] in [0, 2])
+    or (derper_open_o[0] == 198 and derper_open_o[1] in [18, 19])
+    or (derper_open_o[0] == 198 and derper_open_o[1] == 51 and derper_open_o[2] == 100)
+    or (derper_open_o[0] == 203 and derper_open_o[1] == 0 and derper_open_o[2] == 113)
 
 - name: Refuse ports that collide with the derper instance or other services
   ansible.builtin.fail:
@@ -138,34 +138,52 @@
 # firewalld accepts established traffic before zone rules, so the limit only
 # applies to connection attempts, and attempts above it are rejected by the
 # zone instead of reaching derper. STUN is a plain UDP port.
+# The applied rule and STUN port are recorded in firewall.state so that a
+# changed limit or port removes the old entries; a plain $DERP_PORT/tcp port
+# (left by an early version of this playbook) is removed because it would
+# bypass the limit.
 - name: Allow derper-open HTTPS (rate-limited) and STUN in firewalld without reloading
   ansible.builtin.shell: |
     set -euo pipefail
     default_zone=$(firewall-cmd --get-default-zone)
     rule="rule family=\"ipv4\" port port=\"$DERP_PORT\" protocol=\"tcp\" limit value=\"$NEW_CONN_LIMIT\" accept"
-    ensure() {
+    stun="$STUN_PORT/udp"
+    old_rule=""; old_stun=""
+    if [[ -f $STATE ]]; then
+      old_rule=$(sed -n 1p "$STATE"); old_stun=$(sed -n 2p "$STATE")
+    fi
+    fw() { firewall-cmd ${perm:+--permanent} --zone="$default_zone" "$@"; }
+    present() {
       local rc
-      if firewall-cmd "${scope[@]}" --zone="$default_zone" "$1" >/dev/null; then
-        return 0
-      else
-        rc=$?
-      fi
+      if fw "$1" >/dev/null; then return 0; else rc=$?; fi
       [[ $rc -eq 1 ]] || exit "$rc"
-      firewall-cmd "${scope[@]}" --zone="$default_zone" "$2" >/dev/null
-      printf 'changed\n'
+      return 1
     }
-    for mode in runtime permanent; do
-      scope=()
-      [[ $mode == runtime ]] || scope=(--permanent)
-      ensure "--query-rich-rule=$rule" "--add-rich-rule=$rule"
-      ensure "--query-port=$STUN_PORT/udp" "--add-port=$STUN_PORT/udp"
+    for perm in "" 1; do
+      if [[ -n $old_rule && $old_rule != "$rule" ]] && present "--query-rich-rule=$old_rule"; then
+        fw "--remove-rich-rule=$old_rule" >/dev/null; printf 'changed\n'
+      fi
+      if [[ -n $old_stun && $old_stun != "$stun" ]] && present "--query-port=$old_stun"; then
+        fw "--remove-port=$old_stun" >/dev/null; printf 'changed\n'
+      fi
+      if present "--query-port=$DERP_PORT/tcp"; then
+        fw "--remove-port=$DERP_PORT/tcp" >/dev/null; printf 'changed\n'
+      fi
+      if ! present "--query-rich-rule=$rule"; then
+        fw "--add-rich-rule=$rule" >/dev/null; printf 'changed\n'
+      fi
+      if ! present "--query-port=$stun"; then
+        fw "--add-port=$stun" >/dev/null; printf 'changed\n'
+      fi
     done
+    printf '%s\n%s\n' "$rule" "$stun" > "$STATE"
   args:
     executable: /bin/bash
   environment:
     DERP_PORT: "{{ derper_open_port | default(8444) }}"
     STUN_PORT: "{{ derper_open_stun_port | default(3479) }}"
     NEW_CONN_LIMIT: "{{ derper_open_new_conn_limit | default('30/m') }}"
+    STATE: "{{ derper_open_compose_dir | default('/docker/derper-open') }}/firewall.state"
   when: derper_open_firewalld.rc == 0
   register: derper_open_firewall_update
   changed_when: "'changed' in derper_open_firewall_update.stdout_lines"
