@@ -1,0 +1,13 @@
+---
+- name: Deploy the open Tailscale DERP relay for other tailnets
+  hosts: all
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - import_tasks: tasks/common/only-on-service-hosts.yml
+      vars:
+        service: derper-open
+
+  tasks:
+    - import_tasks: tasks/derper-open/start.yml

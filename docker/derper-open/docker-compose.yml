@@ -1,0 +1,55 @@
+---
+# Open DERP relay for other tailnets: no -verify-clients, so anyone who
+# knows IP:port can relay through it. Tight caps below; see README.md.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  derper-open:
+    build:
+      context: .
+      args:
+        DERPER_VERSION: ${DERPER_OPEN_VERSION:?}
+        DERPER_UID: ${DERPER_OPEN_UID:?}
+    image: local/derper-open:${DERPER_OPEN_VERSION:?}
+    container_name: derper-open
+    restart: unless-stopped
+    logging: *default-logging
+    # Host networking: firewalld rules apply and STUN sees real client addresses.
+    network_mode: host
+    command:
+      - -hostname=${DERPER_OPEN_HOSTNAME:?}
+      - -a=:${DERPER_OPEN_PORT:?}
+      - -http-port=-1
+      - -stun-port=${DERPER_OPEN_STUN_PORT:?}
+      - -certmode=manual
+      - -certdir=/var/lib/derper/certs
+      - -c=/var/lib/derper/derper.key
+      # Rate of new TLS connections accepted per second, and burst.
+      - -accept-connection-limit=${DERPER_OPEN_ACCEPT_LIMIT:?}
+      - -accept-connection-burst=${DERPER_OPEN_ACCEPT_BURST:?}
+    volumes:
+      # Own certificate, cert key and DERP node key; nothing shared with derper.
+      - ${DERPER_OPEN_DATA_DIR:?}:/var/lib/derper
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: ${DERPER_OPEN_CPUS:?}
+    mem_limit: ${DERPER_OPEN_MEM_LIMIT:?}
+    memswap_limit: ${DERPER_OPEN_MEM_LIMIT:?}
+    pids_limit: 128
+    ulimits:
+      # Caps open sockets, and so concurrent clients, at roughly this number.
+      nofile:
+        soft: ${DERPER_OPEN_NOFILE:?}
+        hard: ${DERPER_OPEN_NOFILE:?}
+    healthcheck:
+      # Loopback-only consistency check of the DERP server.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--no-check-certificate", "https://127.0.0.1:${DERPER_OPEN_PORT:?}/debug/check"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
