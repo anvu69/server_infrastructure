@@ -41,6 +41,8 @@ services:
     mem_limit: ${DERPER_OPEN_MEM_LIMIT:?}
     memswap_limit: ${DERPER_OPEN_MEM_LIMIT:?}
     pids_limit: 128
+    # Reap the wget TLS helpers the healthcheck leaves behind; they filled pids_limit.
+    init: true
     ulimits:
       # Caps open sockets, and so concurrent clients, at roughly this number.
       nofile:
