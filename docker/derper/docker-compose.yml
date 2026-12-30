@@ -42,6 +42,8 @@ services:
     mem_limit: ${DERPER_MEM_LIMIT:?}
     memswap_limit: ${DERPER_MEM_LIMIT:?}
     pids_limit: 256
+    # Reap the wget TLS helpers the healthcheck leaves behind; they filled pids_limit.
+    init: true
     healthcheck:
       # Unhealthy unless the host tailscaled is logged in (a logged-out or
       # expired node makes -verify-clients reject everyone) and /debug/check
