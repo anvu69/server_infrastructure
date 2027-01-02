@@ -371,7 +371,9 @@ Add the new Hyperdrive ID to your Worker's Hyperdrive binding. See the
 
 To add an application user, create the role on the coordinator, append its
 SCRAM verifier entry to the host's `userlist.txt` in place (preserving the inode
-of this single-file bind mount), then run `docker kill -s HUP citus-pgbouncer`.
+of this single-file bind mount), then run `docker exec citus-pgbouncer kill -HUP 1`.
+Sending HUP with `docker kill` lets Docker mark the container as manually
+stopped, so `unless-stopped` will not start it again after a host reboot.
 When `pgbouncer.ini` changes, including via `patroni_pgbouncer_users`, Ansible
 replaces the inode of that single-file bind mount, so HUP still sees the old
 file. Run `docker restart citus-pgbouncer` to pick up the new file; expect client

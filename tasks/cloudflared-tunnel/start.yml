@@ -1,4 +1,27 @@
 ---
+- name: Validate extra connector names and tokens
+  ansible.builtin.assert:
+    that:
+      - cloudflared_tunnel_connector is mapping
+      - cloudflared_tunnel_connector.name is string
+      - cloudflared_tunnel_connector.name is match('^[a-z0-9][a-z0-9-]+\\Z')
+      - cloudflared_tunnel_connector.name not in ['cloudflared-vpc', 'cloudflared', 'cloudflared-tunnel']
+      - cloudflared_tunnel_connector.token is string
+      - cloudflared_tunnel_connector.token | trim | length > 0
+  loop: "{{ cloudflared_tunnel_extra | default([]) }}"
+  loop_control:
+    loop_var: cloudflared_tunnel_connector
+    label: "{{ cloudflared_tunnel_connector.name | default('invalid connector') }}"
+  no_log: true
+
+- name: Require unique extra connector names
+  ansible.builtin.assert:
+    that:
+      - >-
+        cloudflared_tunnel_extra | default([]) | map(attribute='name') | unique | list | length
+        == cloudflared_tunnel_extra | default([]) | length
+  no_log: true
+
 - name: Inspect the dedicated tunnel network
   ansible.builtin.command:
     argv:
@@ -52,3 +75,14 @@
 - name: Print the tunnel Compose status
   ansible.builtin.debug:
     var: cloudflared_tunnel_compose_ps.stdout_lines
+
+- name: Deploy extra Cloudflare tunnels
+  ansible.builtin.include_tasks:
+    file: extra.yml
+    apply:
+      no_log: true
+  loop: "{{ cloudflared_tunnel_extra | default([]) }}"
+  loop_control:
+    loop_var: cloudflared_tunnel_connector
+    label: "{{ cloudflared_tunnel_connector.name }}"
+  no_log: true

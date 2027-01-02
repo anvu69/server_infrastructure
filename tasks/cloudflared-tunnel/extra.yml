@@ -1,0 +1,40 @@
+---
+- name: Create the extra tunnel deployment directory
+  ansible.builtin.file:
+    path: "~/docker/{{ cloudflared_tunnel_connector.name }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the shared tunnel Compose file
+  ansible.builtin.copy:
+    src: ./docker/cloudflared-tunnel/docker-compose.yml
+    dest: "~/docker/{{ cloudflared_tunnel_connector.name }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Set the extra tunnel project and container names
+  ansible.builtin.copy:
+    content: |
+      ---
+      name: "{{ cloudflared_tunnel_connector.name }}"
+      services:
+        cloudflared:
+          container_name: "{{ cloudflared_tunnel_connector.name }}"
+    dest: "~/docker/{{ cloudflared_tunnel_connector.name }}/docker-compose.override.yml"
+    mode: "0644"
+
+- name: Render the extra tunnel environment
+  ansible.builtin.template:
+    src: templates/cloudflared-tunnel/env.j2
+    dest: "~/docker/{{ cloudflared_tunnel_connector.name }}/.env"
+    mode: "0600"
+
+- name: Start the extra Cloudflare tunnel
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-name
+      - "{{ cloudflared_tunnel_connector.name }}"
+      - up
+      - -d
+    chdir: "~/docker/{{ cloudflared_tunnel_connector.name }}"

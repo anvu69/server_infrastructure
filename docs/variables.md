@@ -43,6 +43,18 @@ Private inventory files are outside the scan.
 - `service`
 - `vault_services` **(secret)**
 
+## install-cloudflared-tunnel.yml
+
+- `cloudflared_tunnel_compose_ps`
+- `cloudflared_tunnel_connector`
+- `cloudflared_tunnel_extra`
+- `cloudflared_tunnel_image`
+- `cloudflared_tunnel_network`
+- `cloudflared_tunnel_network_inspect`
+- `cloudflared_tunnel_token` **(secret)**
+- `service`
+- `vault_services` **(secret)**
+
 ## install-code-server.yml
 
 - `ansible_host` **(secret)**

@@ -184,6 +184,8 @@ patroni_pgbackrest_log_level_file: detail
 cloudflared_tunnel_token: "{{ vault_cloudflared_tunnel_token }}"
 cloudflared_tunnel_image: cloudflare/cloudflared:2026.11.2
 cloudflared_tunnel_network: patroni_tunnel
+# Override in host_vars/<host>/main.yml with {name, token} entries. Reference each token from Vault.
+cloudflared_tunnel_extra: []
 
 # Better Stack host and Docker telemetry; enable betterstack-collector in the host's vault_services.
 betterstack_collector_secret: "{{ vault_betterstack_collector_secret }}"
