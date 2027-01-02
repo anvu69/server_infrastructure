@@ -66,6 +66,10 @@
   ansible.builtin.import_tasks: generate-pgbouncer-config.yml
   when: patroni_run_pgbouncer | default(true) | bool
 
+- name: Render optional read path proxy configs
+  ansible.builtin.import_tasks: generate-read-path-config.yml
+  when: patroni_run_read_path | default(false) | bool
+
 - name: Render pgBackRest config
   ansible.builtin.import_tasks: generate-pgbackrest-config.yml
 

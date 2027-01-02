@@ -1,0 +1,43 @@
+---
+- name: Require a database allowlist for the Patroni read path
+  ansible.builtin.assert:
+    that:
+      - patroni_read_databases is defined
+      - patroni_read_databases is sequence and patroni_read_databases is not string and patroni_read_databases is not mapping
+      - patroni_read_databases | length > 0
+    fail_msg: Set patroni_read_databases to a nonempty list when enabling patroni_run_read_path.
+
+- name: Validate database names for the Patroni read path
+  ansible.builtin.assert:
+    that:
+      - item is string and item is regex('[A-Za-z0-9_][A-Za-z0-9_.-]*', match_type='fullmatch')
+    fail_msg: Read path database names must use letters, digits, underscores, dots, or hyphens, without wildcards.
+  loop: "{{ patroni_read_databases }}"
+
+- name: Ensure read path config directories exist
+  ansible.builtin.file:
+    path: "{{ patroni_compose_dir }}/runtime/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - haproxy-ro
+    - pgbouncer-ro
+
+- name: Render read path HAProxy confd template for Citus
+  ansible.builtin.template:
+    src: templates/patroni/haproxy-citus-ro.tmpl.j2
+    dest: "{{ patroni_compose_dir }}/runtime/haproxy-ro/haproxy-citus.tmpl"
+    owner: root
+    group: "{{ patroni_container_gid | default(999) }}"
+    mode: "0640"
+  no_log: true
+
+- name: Render read path PgBouncer config
+  ansible.builtin.template:
+    src: templates/patroni/pgbouncer-ro.ini.j2
+    dest: "{{ patroni_compose_dir }}/runtime/pgbouncer-ro/pgbouncer.ini"
+    owner: root
+    group: root
+    mode: "0644"

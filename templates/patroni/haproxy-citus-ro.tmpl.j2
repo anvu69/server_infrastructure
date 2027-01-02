@@ -1,0 +1,45 @@
+{% macro coordinator_servers() -%}
+    default-server inter {{ patroni_haproxy_check_inter | default('3s') }} fall {{ patroni_haproxy_check_fall | default(3) }} rise {{ patroni_haproxy_check_rise | default(2) }} on-marked-down shutdown-sessions
+{% raw %}{{range gets "/0/members/*"}}    server {{base .Key}} {{$data := json .Value}}{{base (replace (index (split $data.conn_url "/") 2) "@" "/" -1)}} maxconn {% endraw %}{{ patroni_haproxy_server_maxconn | default(200) }}{% raw %} check check-ssl port {{index (split (index (split $data.api_url "/") 2) ":") 1}} verify required ca-file /etc/ssl/certs/ssl-cert-snakeoil.pem crt /etc/ssl/private/ssl-cert-snakeoil.crt
+{{end}}{% endraw %}
+{%- endmacro -%}
+global
+    maxconn {{ patroni_haproxy_global_maxconn | default(2000) }}
+
+defaults
+    log global
+    mode tcp
+    retries {{ patroni_haproxy_retries | default(2) }}
+    timeout client {{ patroni_haproxy_timeout_client | default('30m') }}
+    timeout connect {{ patroni_haproxy_timeout_connect | default('4s') }}
+    timeout server {{ patroni_haproxy_timeout_server | default('30m') }}
+    timeout check {{ patroni_haproxy_timeout_check | default('5s') }}
+
+frontend ro
+    bind *:5000
+    mode tcp
+    use_backend replicas if { nbsrv(replicas) gt 0 }
+    default_backend primary
+
+backend replicas
+    balance leastconn
+    option httpchk GET /replica?lag={{ patroni_read_max_lag | default('16MB') }}&replication_state=streaming
+    http-check expect status 200
+{{ coordinator_servers() }}
+
+backend primary
+    option httpchk HEAD /primary
+    http-check expect status 200
+{{ coordinator_servers() }}
+
+listen stats
+    mode http
+    bind *:7000
+    stats enable
+    stats uri {{ patroni_haproxy_stats_uri | default('/') }}
+{% if patroni_haproxy_stats_password is defined %}
+    stats auth {{ patroni_haproxy_stats_username | default('stats') }}:{{ patroni_haproxy_stats_password }}
+{% endif %}
+{% if patroni_haproxy_stats_realm is defined %}
+    stats realm {{ patroni_haproxy_stats_realm }}
+{% endif %}

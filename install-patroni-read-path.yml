@@ -1,0 +1,37 @@
+---
+- name: Deploy only the Patroni read path on an existing stack
+  hosts: all
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - import_tasks: tasks/common/only-on-service-hosts.yml
+      vars:
+        service: patroni
+
+  tasks:
+    - name: Configure and start the optional read path
+      when: patroni_run_read_path | default(false) | bool
+      block:
+        - name: Load Patroni topology defaults
+          ansible.builtin.include_vars:
+            file: tasks/patroni/topology-defaults.yml
+            name: patroni_topology_defaults
+
+        - name: Render read path proxy configs
+          ansible.builtin.import_tasks: tasks/patroni/generate-read-path-config.yml
+
+        - name: Render Docker Compose file and show the diff
+          ansible.builtin.template:
+            src: templates/patroni/docker-compose.yml.j2
+            dest: "{{ patroni_compose_dir }}/docker-compose.yml"
+            owner: root
+            group: root
+            mode: "0644"
+          diff: true
+
+        - name: Start only the read path proxies
+          ansible.builtin.command:
+            cmd: docker compose up -d --no-deps haproxy-ro pgbouncer-ro
+            chdir: "{{ patroni_compose_dir }}"
+          when: not ansible_check_mode
