@@ -1,4 +1,14 @@
 ---
+- name: Require the extra connector's Docker network
+  ansible.builtin.command:
+    argv:
+      - docker
+      - network
+      - inspect
+      - --
+      - "{{ cloudflared_tunnel_connector.network | default(cloudflared_tunnel_network | default('patroni_tunnel')) }}"
+  changed_when: false
+
 - name: Create the extra tunnel deployment directory
   ansible.builtin.file:
     path: "~/docker/{{ cloudflared_tunnel_connector.name }}"

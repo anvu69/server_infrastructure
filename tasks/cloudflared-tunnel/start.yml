@@ -1,5 +1,5 @@
 ---
-- name: Validate extra connector names and tokens
+- name: Validate extra connector names, tokens and optional networks
   ansible.builtin.assert:
     that:
       - cloudflared_tunnel_connector is mapping
@@ -8,6 +8,10 @@
       - cloudflared_tunnel_connector.name not in ['cloudflared-vpc', 'cloudflared', 'cloudflared-tunnel']
       - cloudflared_tunnel_connector.token is string
       - cloudflared_tunnel_connector.token | trim | length > 0
+      - >-
+        cloudflared_tunnel_connector.network is undefined or
+        (cloudflared_tunnel_connector.network is string and
+         cloudflared_tunnel_connector.network is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\Z'))
   loop: "{{ cloudflared_tunnel_extra | default([]) }}"
   loop_control:
     loop_var: cloudflared_tunnel_connector

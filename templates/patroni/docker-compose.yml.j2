@@ -127,6 +127,14 @@ networks:
   tunnel:
     name: ${PATRONI_TUNNEL_NETWORK:-patroni_tunnel}
     driver: bridge
+{% if patroni_tunnel_ha_network is defined %}
+  tunnel_ha:
+    name: {{ patroni_tunnel_ha_network | tojson }}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: {{ patroni_tunnel_ha_subnet | tojson }}
+{% endif %}
 
 services:{{ ' {}' if not (etcd_members or nodes or run_haproxy or run_pgbouncer) else '' }}
 {% for member in etcd_members %}
@@ -204,7 +212,16 @@ services:{{ ' {}' if not (etcd_members or nodes or run_haproxy or run_pgbouncer)
     restart: unless-stopped
     logging: *default-logging
     oom_score_adj: ${PATRONI_OOM_SCORE_ADJ:--800}
+{% if patroni_tunnel_ha_network is defined %}
+    networks:
+      citus: {}
+      tunnel: {}
+      tunnel_ha:
+        ipv4_address: {{ patroni_tunnel_ha_pgbouncer_ip | tojson }}
+        aliases: [pgbouncer]
+{% else %}
     networks: [citus, tunnel]
+{% endif %}
 {% if run_haproxy %}
     depends_on:
       - haproxy

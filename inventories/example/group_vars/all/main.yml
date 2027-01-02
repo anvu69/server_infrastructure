@@ -12,6 +12,11 @@ patroni_data_dir: /data/patroni-citus/postgres
 patroni_etcd_data_dir: /data/patroni-citus/etcd
 patroni_docker_network: patroni_citus
 patroni_tunnel_network: patroni_tunnel
+# Optional for replicas of the same Workers VPC tunnel. Use the same values on each
+# participating host and a subnet that does not overlap any of their networks.
+# patroni_tunnel_ha_network: patroni_tunnel_ha
+# patroni_tunnel_ha_subnet: 172.30.90.0/24
+# patroni_tunnel_ha_pgbouncer_ip: 172.30.90.10
 patroni_container_uid: 999
 patroni_container_gid: 999
 patroni_image: anvu69/patroni-citus:4.1.3-pgbr
@@ -184,7 +189,9 @@ patroni_pgbackrest_log_level_file: detail
 cloudflared_tunnel_token: "{{ vault_cloudflared_tunnel_token }}"
 cloudflared_tunnel_image: cloudflare/cloudflared:2026.11.2
 cloudflared_tunnel_network: patroni_tunnel
-# Override in host_vars/<host>/main.yml with {name, token} entries. Reference each token from Vault.
+# Override in host_vars/<host>/main.yml with {name, token, network} entries.
+# Reference each token from Vault. Set network to patroni_tunnel_ha for HA replicas,
+# or omit it to use cloudflared_tunnel_network.
 cloudflared_tunnel_extra: []
 
 # Better Stack host and Docker telemetry; enable betterstack-collector in the host's vault_services.

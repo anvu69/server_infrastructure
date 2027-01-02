@@ -10,6 +10,12 @@
       vars:
         service: patroni
 
+    - name: Validate optional HA tunnel bridge
+      ansible.builtin.import_tasks: tasks/patroni/validate-tunnel-ha.yml
+      when: >-
+        patroni_tunnel_ha_network is defined or patroni_tunnel_ha_subnet is defined
+        or patroni_tunnel_ha_pgbouncer_ip is defined
+
   tasks:
     - name: Apply optional Patroni host tuning
       ansible.builtin.import_tasks: tasks/patroni/host-tuning.yml

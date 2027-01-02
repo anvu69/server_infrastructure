@@ -428,6 +428,7 @@ Source unavailable: `tasks/mariadb_phpmyadmin/start.yml`.
 
 - `ansible_default_ipv4`
 - `ansible_host` **(secret)**
+- `ansible_playbook_python`
 - `etcd_data_dir`
 - `etcd_initial_cluster_token`
 - `haproxy_bind`
@@ -457,6 +458,7 @@ Source unavailable: `tasks/mariadb_phpmyadmin/start.yml`.
 - `patroni_container_gid`
 - `patroni_container_uid`
 - `patroni_data_dir`
+- `patroni_docker_network`
 - `patroni_haproxy_template_dir`
 - `patroni_haproxy_template_dir_effective`
 - `patroni_image`
@@ -480,6 +482,10 @@ Source unavailable: `tasks/mariadb_phpmyadmin/start.yml`.
 - `patroni_ssl_org`
 - `patroni_ssl_should_generate`
 - `patroni_ssl_state`
+- `patroni_tunnel_ha_network`
+- `patroni_tunnel_ha_pgbouncer_ip`
+- `patroni_tunnel_ha_subnet`
+- `patroni_tunnel_network`
 - `pgbouncer_admin_users`
 - `pgbouncer_auth_type`
 - `pgbouncer_bind`
