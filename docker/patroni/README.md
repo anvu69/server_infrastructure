@@ -367,11 +367,34 @@ npx wrangler hyperdrive create "$HYPERDRIVE_NAME" --service-id "$SERVICE_ID" \
 Add the new Hyperdrive ID to your Worker's Hyperdrive binding. See the
 [connector README](../cloudflared-tunnel/README.md) for deployment variables.
 
+### Tunnel replicas on multiple hosts
+
+Workers VPC can resolve `pgbouncer` through one connector and dial the returned
+IP through another. Each replica of the same tunnel must therefore reach
+PgBouncer at the same bridge IP. Set all three variables to the same values on
+the participating hosts, using a subnet that does not overlap any of their
+networks:
+
+```yaml
+patroni_tunnel_ha_network: patroni_tunnel_ha
+patroni_tunnel_ha_subnet: 172.30.90.0/24
+patroni_tunnel_ha_pgbouncer_ip: 172.30.90.10
+```
+
+This adds a separate bridge and leaves the existing `patroni_tunnel` bridge
+in place. After rendering Patroni, run `docker compose up -d --no-deps pgbouncer`
+from the Patroni deployment directory on each participating host to attach the
+running service; expect a brief disconnect. Before serving traffic across
+replicas, attach each connector for that tunnel to the new bridge using its
+`network` setting (or `cloudflared_tunnel_network` for the primary connector).
+
 ## PgBouncer
 
 To add an application user, create the role on the coordinator, append its
 SCRAM verifier entry to the host's `userlist.txt` in place (preserving the inode
-of this single-file bind mount), then run `docker kill -s HUP citus-pgbouncer`.
+of this single-file bind mount), then run `docker exec citus-pgbouncer kill -HUP 1`.
+Sending HUP with `docker kill` lets Docker mark the container as manually
+stopped, so `unless-stopped` will not start it again after a host reboot.
 When `pgbouncer.ini` changes, including via `patroni_pgbouncer_users`, Ansible
 replaces the inode of that single-file bind mount, so HUP still sees the old
 file. Run `docker restart citus-pgbouncer` to pick up the new file; expect client

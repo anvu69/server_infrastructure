@@ -1,0 +1,40 @@
+---
+- name: Require a separate HA tunnel network and both IPv4 settings
+  ansible.builtin.assert:
+    that:
+      - patroni_tunnel_ha_network is string
+      - patroni_tunnel_ha_network is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\Z')
+      - >-
+        patroni_tunnel_ha_network not in [patroni_tunnel_network | default('patroni_tunnel'),
+        patroni_docker_network | default('patroni_citus')]
+      - patroni_tunnel_ha_subnet is string
+      - patroni_tunnel_ha_pgbouncer_ip is string
+    fail_msg: >-
+      Set patroni_tunnel_ha_network to a new bridge name and set both
+      patroni_tunnel_ha_subnet and patroni_tunnel_ha_pgbouncer_ip.
+
+- name: Validate the HA tunnel subnet and PgBouncer IPv4 address
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -c
+      - |
+        import ipaddress
+        import json
+        import sys
+
+        subnet, address = json.load(sys.stdin)
+        try:
+            network = ipaddress.IPv4Network(subnet)
+            ip = ipaddress.IPv4Address(address)
+        except ValueError as error:
+            sys.exit(str(error))
+        if subnet != str(network) or network.prefixlen > 29:
+            sys.exit("Use an IPv4 CIDR subnet of /29 or larger for PgBouncer, the gateway and connectors.")
+        if not network.network_address + 1 < ip < network.broadcast_address:
+            sys.exit("The PgBouncer IPv4 address must be inside the subnet and not reserved for the network, gateway or broadcast.")
+    stdin: "{{ [patroni_tunnel_ha_subnet, patroni_tunnel_ha_pgbouncer_ip] | to_json }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
